@@ -45,11 +45,15 @@ function newUserId() {
 async function upsertInstall(client, payload, geo, ip) {
   const { rows } = await client.query(
     `INSERT INTO installs
-       (machine_id, user_id, app_version, os_platform, os_release, os_arch, locale,
+       (machine_id, user_id, account_id, app_version, os_platform, os_release, os_arch, locale,
         country, country_code, city, lat, lon, ip)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      ON CONFLICT (machine_id) DO UPDATE SET
        last_seen_at = NOW(),
+       -- Se actualiza cuando el batch trae una cuenta (cambio de cuenta en la
+       -- misma maquina queda reflejado); si no trae ninguna (sin sesion
+       -- iniciada en ese momento) se conserva la ultima conocida.
+       account_id   = COALESCE(EXCLUDED.account_id, installs.account_id),
        app_version  = COALESCE(EXCLUDED.app_version, installs.app_version),
        os_platform  = COALESCE(EXCLUDED.os_platform, installs.os_platform),
        os_release   = COALESCE(EXCLUDED.os_release, installs.os_release),
@@ -61,9 +65,9 @@ async function upsertInstall(client, payload, geo, ip) {
        lat          = COALESCE(EXCLUDED.lat, installs.lat),
        lon          = COALESCE(EXCLUDED.lon, installs.lon),
        ip           = COALESCE(EXCLUDED.ip, installs.ip)
-     RETURNING machine_id, user_id, first_seen_at`,
+     RETURNING machine_id, user_id, account_id, first_seen_at`,
     [
-      payload.machine_id, newUserId(), payload.app_version,
+      payload.machine_id, newUserId(), payload.account_id, payload.app_version,
       payload.os.platform, payload.os.release, payload.os.arch, payload.os.locale,
       geo.country, geo.country_code, geo.city, geo.lat, geo.lon, ip,
     ]
@@ -91,19 +95,34 @@ async function ensureSession(client, payload, geo, ip) {
     [payload.machine_id, payload.session_id]
   );
 
+  // DO NOTHING (no DO UPDATE): rowCount de este INSERT es la señal que usa
+  // total_sessions mas abajo para saber si la fila es nueva. ensureSession
+  // corre en CADA batch, no solo en el primero -- un DO UPDATE haria que
+  // rowCount fuera 1 siempre e inflara ese contador en cada heartbeat.
   const { rowCount } = await client.query(
     `INSERT INTO sessions
-       (session_id, machine_id, app_version, os_release,
+       (session_id, machine_id, account_id, app_version, os_release,
         country, country_code, city, lat, lon, ip,
         platforms_used, started_at, last_heartbeat_at, first_seen)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'{}',$11,$11,$12)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'{}',$12,$12,$13)
      ON CONFLICT (session_id) DO NOTHING`,
     [
-      payload.session_id, payload.machine_id, payload.app_version, payload.os.release,
+      payload.session_id, payload.machine_id, payload.account_id, payload.app_version, payload.os.release,
       geo.country, geo.country_code, geo.city, geo.lat, geo.lon, ip,
       payload.events[0].ts, prev.length === 0,
     ]
   );
+
+  // El login puede pasar DESPUES del primer batch de la sesion (la fila ya
+  // existia sin cuenta, por el DO NOTHING de arriba): completarla con la
+  // primera cuenta que llegue. Solo corre cuando el batch trae account_id
+  // (la inmensa mayoria no), y el WHERE evita pisar un valor ya conocido.
+  if (payload.account_id) {
+    await client.query(
+      'UPDATE sessions SET account_id = $2 WHERE session_id = $1 AND account_id IS NULL',
+      [payload.session_id, payload.account_id]
+    );
+  }
 
   // total_sessions se incrementa al crear la sesion, no en el evento startup:
   // asi un startup duplicado no infla el contador.

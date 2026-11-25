@@ -56,11 +56,18 @@ function parseBatch(body) {
 
   if (events.length === 0) return { ok: false, error: 'ningun evento valido' };
 
+  // account_id: user.id real de servicio-cuentas (uuid), cuando la app tiene
+  // sesion iniciada. Opcional; un valor con otra forma se descarta en vez de
+  // rechazar el batch entero (la telemetria sigue siendo util sin cuenta).
+  const accountIdRaw = str(body.account_id, 64);
+  const account_id = accountIdRaw && UUID_RE.test(accountIdRaw) ? accountIdRaw : null;
+
   return {
     ok: true,
     payload: {
       machine_id,
       session_id,
+      account_id,
       app_version: str(body.app_version, 32),
       os: {
         platform: str(os.platform, 32),

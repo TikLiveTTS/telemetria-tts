@@ -341,7 +341,7 @@ async function sessions({ page = 1, pageSize = 50, platform, country, version, q
   if (platform) { params.push(platform); where.push(`$${params.length} = ANY(s.platforms_used)`); }
   if (country)  { params.push(country);  where.push(`s.country_code = $${params.length}`); }
   if (version)  { params.push(version);  where.push(`s.app_version = $${params.length}`); }
-  if (q)        { params.push(`%${q}%`); where.push(`(s.machine_id ILIKE $${params.length} OR i.user_id ILIKE $${params.length})`); }
+  if (q)        { params.push(`%${q}%`); where.push(`(s.machine_id ILIKE $${params.length} OR i.user_id ILIKE $${params.length} OR s.account_id ILIKE $${params.length})`); }
 
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const picked = machine
@@ -362,7 +362,7 @@ async function sessions({ page = 1, pageSize = 50, platform, country, version, q
          LEFT JOIN installs i ON i.machine_id = s.machine_id
          ${clause}
      ), picked AS (${picked})
-     SELECT s.session_id, s.machine_id, s.user_id, s.app_version,
+     SELECT s.session_id, s.machine_id, s.user_id, s.account_id, s.app_version,
             s.country, s.country_code, s.city, s.platforms_used,
             s.started_at, s.ended_at, s.last_heartbeat_at,
             s.session_duration_minutes, s.first_seen, s.session_count,
@@ -432,7 +432,7 @@ async function platformMix(days) {
 // bloqueadas: esas solo se muestran agregadas.
 async function installProfile(machineId) {
   const { rows } = await query(
-    `SELECT machine_id, user_id, first_seen_at, last_seen_at, app_version, os_platform,
+    `SELECT machine_id, user_id, account_id, first_seen_at, last_seen_at, app_version, os_platform,
             os_release, locale, country, country_code, city, total_sessions, total_minutes
        FROM installs WHERE machine_id = $1`,
     [machineId]
