@@ -428,6 +428,27 @@ async function platformMix(days) {
   return rows;
 }
 
+// Cuantas instalaciones no pudieron hablar con servicio-cuentas en el
+// periodo, agrupadas por causa (ver clasificarCausa en
+// features/telemetria/connectors/auth.js del cliente). 'dns' y
+// 'conexion_reiniciada' son las señales mas fuertes de un ISP bloqueando el
+// dominio; 'servidor_5xx' es un problema del lado nuestro, no del usuario.
+async function authFailures(days) {
+  const { rows } = await query(
+    `SELECT props->>'causa' AS causa,
+            props->>'origen' AS origen,
+            COUNT(*)::int AS eventos,
+            COUNT(DISTINCT machine_id)::int AS instalaciones
+       FROM events
+      WHERE connector = 'auth' AND name = 'servicio_no_disponible'
+        AND ts > NOW() - make_interval(days => $1::int)
+      GROUP BY 1, 2
+      ORDER BY instalaciones DESC`,
+    [days]
+  );
+  return rows;
+}
+
 // Ficha de una instalacion (clic en un punto del mapa). Sin IP ni palabras
 // bloqueadas: esas solo se muestran agregadas.
 async function installProfile(machineId) {
@@ -495,5 +516,5 @@ async function systemStatus() {
 module.exports = {
   summary, daily, retention, countries, liveMap, geoHistory, installPoints, versions,
   features, featureDetail, sessions, sessionEvents, installProfile,
-  platformMix, systemStatus, liveUserIds,
+  platformMix, systemStatus, liveUserIds, authFailures,
 };

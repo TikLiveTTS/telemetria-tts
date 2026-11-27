@@ -23,6 +23,7 @@ const list = [
   require('./blocked-words'),
   passthrough('updates'),
   passthrough('settings'),
+  passthrough('auth'),
 ];
 
 const registry = new Map(list.map((c) => [c.name, c]));

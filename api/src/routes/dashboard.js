@@ -54,6 +54,7 @@ router.get('/summary',    wrap((req) => q.summary(periodDays(req))));
 router.get('/daily',      wrap((req) => { const unit = dailyUnit(req); return memo(`daily:${unit}`, (d) => q.daily(d, unit), periodDays(req)); }));
 router.get('/retention',  wrap(() => q.retention()));
 router.get('/platforms',  wrap((req) => q.platformMix(periodDays(req))));
+router.get('/auth-failures', wrap((req) => q.authFailures(periodDays(req))));
 router.get('/versions',   wrap((req) => q.versions(periodDays(req))));
 router.get('/versions/rollout', wrap((req) => memo('rollout', insights.versionRollout, periodDays(req))));
 router.get('/versions/catalog', wrap(() => insights.versionCatalog()));
