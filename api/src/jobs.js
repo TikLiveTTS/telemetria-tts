@@ -4,6 +4,7 @@ const { query } = require('./db');
 const config = require('./config');
 const { refresh } = require('./memo');
 const { DEFAULT_WORDS } = require('./connectors/blocked-words');
+const firstSession = require('./first-session');
 const insights = require('./queries/insights');
 const dashboard = require('./queries/dashboard');
 const { pruneGoneChannels, syncAvatars, refreshFromProfiles, requestFreshAvatars, purgeHiddenAvatars } = require('./avatars');
@@ -177,6 +178,13 @@ function start() {
       if (expired > 0) console.log(`[jobs] palabras bloqueadas caducadas: ${expired}`);
     } catch (err) {
       console.error('[jobs] purga de palabras bloqueadas fallo:', err.message);
+    }
+    try {
+      await firstSession.markReturned();
+      const expired = await firstSession.purgeExpired();
+      if (expired > 0) console.log(`[jobs] primera sesion: ${expired} instalaciones borradas`);
+    } catch (err) {
+      console.error('[jobs] primera sesion fallo:', err.message);
     }
     // Los recien llegados ya nacen publicos; aqui se les baja la foto cada hora
     // (los sin foto, los mas nuevos primero) en vez de esperar a la pasada diaria.

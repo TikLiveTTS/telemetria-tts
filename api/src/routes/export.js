@@ -33,6 +33,9 @@ const DATASETS = {
                     first_seen_at, last_seen_at, total_sessions, total_minutes,
                     is_public, is_hidden, notes
                FROM creators ORDER BY last_seen_at DESC`,
+  // Primera sesion (apartado aparte): resumen por instalacion y su detalle.
+  'primera-sesion': `SELECT * FROM fs_installs ORDER BY created_at DESC`,
+  'primera-sesion-eventos': `SELECT * FROM fs_events ORDER BY machine_id, ms_since_install, seq`,
   events: `SELECT * FROM events WHERE ts > NOW() - INTERVAL '30 days' ORDER BY ts DESC`,
 };
 

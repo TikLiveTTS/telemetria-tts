@@ -11,6 +11,7 @@ const { migrate } = require('../db/migrate');
 const jobs = require('./jobs');
 
 const { ingestHandler, legacyPingHandler, registerHandler } = require('./ingest');
+const { firstSessionHandler } = require('./first-session');
 const { makeRateLimit } = require('./middleware/rateLimit');
 const { requireAuth } = require('./middleware/requireAuth');
 const { requireIngestToken } = require('./middleware/requireIngestToken');
@@ -66,6 +67,10 @@ const ingestLimit = makeRateLimit({ max: 60, windowMs: 60 * 1000 });
 app.post('/api/ingest/register', ingestLimit, requireIngestToken, registerHandler);
 app.post('/api/ingest', ingestLimit, requireIngestAuth, ingestHandler);
 app.post('/api/ping', ingestLimit, requireIngestAuth, legacyPingHandler);
+
+// Primera sesion: limite propio (envia cada evento al momento) y solo token,
+// porque en el primer arranque el secreto HMAC puede no estar registrado aun.
+app.post('/api/first-session', makeRateLimit({ max: 300, windowMs: 60 * 1000 }), requireIngestToken, firstSessionHandler);
 
 app.use('/api/auth', authRoutes);
 
