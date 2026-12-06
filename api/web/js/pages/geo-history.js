@@ -1,10 +1,11 @@
 import { api } from '../api.js';
 import { el, num, skeleton } from '../format.js';
-import { barChart, COLORS } from '../charts.js';
-import { renderMap, updateMapPoints } from './geo.js';
+import { stackedBarChart } from '../charts.js';
+import { downloadButtons } from '../download.js';
+import { renderMap, updateMapPoints, applyFilter } from './geo.js';
 
-// Historial geografico: un histograma de apps abiertas y un cursor para ver el
-// mapa en cualquier momento del rango. Cuanto mas largo el rango, mas gruesa la barra.
+// Historial geografico: apps abiertas en el tiempo, separadas por lo que
+// estaban haciendo, y un cursor para ver el mapa en cualquier momento.
 const H = 3600 * 1000;
 const RANGES = [
   { label: '48 h', days: 2, bucketMs: H / 4 },
@@ -17,10 +18,28 @@ const PLAY_MS = 400; // por barra a velocidad x1
 const SPEEDS = [1, 2, 4, 8];
 // Igual que "app abierta" en vivo: sin latido en 5 min ya no cuenta.
 const GRACE_MS = 5 * 60 * 1000;
+// De mas a menos actividad: ese es tambien el orden de apilado. Mismos colores
+// que los puntos del mapa.
+const STATES = [
+  { key: 'live', label: 'En live', color: '#fe2c55' },
+  { key: 'idle', label: 'Conectada sin actividad', color: '#f59e0b' },
+  { key: 'open', label: 'Solo app abierta', color: '#9ca3af' },
+];
+const rank = (st) => STATES.findIndex((s) => s.key === st);
 
 let range = RANGES[0];
 let speed = 1;
 let onKey = null;
+const visible = new Set(STATES.map((s) => s.key));
+
+// Estado de una sesion dentro del tramo [a, b): el mas activo que se solape.
+function stateIn(session, a, b) {
+  let best = 'open';
+  for (const [from, to, st] of session.spans) {
+    if (from < b && to > a && rank(st) < rank(best)) best = st;
+  }
+  return best;
+}
 
 export async function geoHistoryPage(view) {
   view.append(skeleton(3));
@@ -36,24 +55,30 @@ export async function geoHistoryPage(view) {
     ? { day: '2-digit', month: 'short', year: '2-digit' }
     : { weekday: 'short', day: range.days > 2 ? '2-digit' : undefined, hour: '2-digit', minute: '2-digit' });
 
-  // Una app por usuario y tramo: la ultima sesion que se solapa con el tramo.
+  // Un punto por usuario y tramo, con su estado mas activo en ese tramo.
   const openIn = (i) => {
     const a = from + i * bucketMs, b = a + bucketMs;
     const byUser = new Map();
-    for (const x of sessions) if (x.s < b && x.e > a && (!byUser.has(x.machine_id) || x.s > byUser.get(x.machine_id).s)) byUser.set(x.machine_id, x);
+    for (const x of sessions) {
+      if (x.s >= b || x.e <= a) continue;
+      const st = stateIn(x, a, b);
+      const prev = byUser.get(x.machine_id);
+      if (!prev || rank(st) < rank(prev.st)) byUser.set(x.machine_id, { ...x, st });
+    }
     return [...byUser.values()];
   };
   const last = buckets - 1;
   const points = Array.from({ length: buckets }, (_, i) => openIn(i));
-  const counts = points.map((p) => p.length);
-  const labels = counts.map((_, i) => fmt(from + i * bucketMs));
+  const series = STATES.map((s) => points.map((p) => p.filter((x) => x.st === s.key).length));
+  const labels = points.map((_, i) => fmt(from + i * bucketMs));
 
-  const slider = el('input', { type: 'range', min: 0, max: last, value: last });
+  const slider = el('input', { type: 'range', min: 0, max: last, value: last, 'aria-label': 'Momento' });
   const timeLabel = el('b');
   const playBtn = el('button', { class: 'btn', title: 'Reproducir', text: '▶' });
   const countLabel = el('div', { class: 'map-stat-value' });
+  const stateCounts = STATES.map(() => el('b'));
   const mapDiv = el('div', { id: 'map-canvas' });
-  const canvas = el('canvas');
+  const canvas = el('canvas', { role: 'img', 'aria-label': 'Apps abiertas por estado a lo largo del tiempo' });
   const prevBtn = el('button', { class: 'btn', title: 'Paso atras (←)', text: '◀' });
   const nextBtn = el('button', { class: 'btn', title: 'Paso adelante (→)', text: '▶|' });
   const speedSel = el('select', { class: 'field', 'aria-label': 'Velocidad', title: 'Velocidad de reproduccion' },
@@ -65,31 +90,58 @@ export async function geoHistoryPage(view) {
     geoHistoryPage(view);
   });
 
+  const stateToggle = (s, i) => {
+    const box = el('input', { type: 'checkbox', checked: visible.has(s.key) || null });
+    box.addEventListener('change', () => {
+      box.checked ? visible.add(s.key) : visible.delete(s.key);
+      chart.setDatasetVisibility(i, box.checked);
+      chart.update('none');
+      applyFilter();
+    });
+    return el('label', { class: 'check' }, box,
+      el('span', { class: 'dot', style: `background:${s.color}`, 'aria-hidden': 'true' }), s.label, stateCounts[i]);
+  };
+
+  const exportRows = () => points.map((p, i) => ({
+    desde: new Date(from + i * bucketMs).toISOString(),
+    hasta: new Date(from + (i + 1) * bucketMs).toISOString(),
+    apps_abiertas: p.length,
+    en_live: series[0][i],
+    conectadas_sin_actividad: series[1][i],
+    solo_app_abierta: series[2][i],
+  }));
+
   view.replaceChildren(
     el('div', { class: 'page-head' },
       el('div', {}, el('h2', { text: 'Historial geografico' }),
-        el('div', { class: 'sub', text: `Apps abiertas en los ultimos ${range.label}. Mueve el cursor o pulsa una barra para ver ese momento` })),
-      sel
+        el('div', { class: 'sub', text: `Ultimos ${range.label}. Mueve el cursor o pulsa una barra para ver ese momento. "En live" se reconstruye con las conexiones y la actividad de cada sesion` })),
+      el('div', { class: 'filters', style: 'margin:0' }, sel,
+        ...downloadButtons(() => `historial_${range.days}d`, exportRows))
     ),
     el('div', { class: 'card' },
       el('div', { id: 'map-wrap' }, mapDiv,
         el('div', { class: 'map-stat-card' },
           el('div', { class: 'map-stat-label', text: 'Apps abiertas' }), countLabel)),
-      el('div', { class: 'chart-box', style: 'height:120px;margin-top:var(--s-4)' }, canvas),
+      el('div', { class: 'filters', style: 'margin:var(--s-4) 0 0;gap:var(--s-5)' }, ...STATES.map(stateToggle)),
+      el('div', { class: 'chart-box', style: 'height:180px;margin-top:var(--s-3)' }, canvas),
       el('div', { class: 'geo-time' }, prevBtn, playBtn, nextBtn, slider, speedSel, timeLabel)
     )
   );
 
-  const chart = barChart(canvas, labels, counts, { label: 'Apps abiertas' });
-  // Pocas etiquetas, rectas: con cientos de barras las rotadas no se leen.
-  Object.assign(chart.options.scales.x.ticks ||= {}, { maxTicksLimit: 12, maxRotation: 0, autoSkip: true });
+  const chart = stackedBarChart(canvas, labels, STATES.map((s, i) => ({ label: s.label, data: series[i], color: s.color })));
+  chart.options.plugins.legend = { display: false };
+  STATES.forEach((s, i) => chart.setDatasetVisibility(i, visible.has(s.key)));
 
   const show = () => {
     const i = Number(slider.value);
     timeLabel.textContent = i === last ? 'Ahora' : fmt(from + i * bucketMs);
-    countLabel.textContent = num(counts[i]);
+    countLabel.textContent = num(points[i].length);
+    stateCounts.forEach((node, k) => { node.textContent = num(series[k][i]); });
     updateMapPoints(points[i]);
-    chart.data.datasets[0].backgroundColor = counts.map((_, k) => (k === i ? COLORS.accent : COLORS.muted + '80'));
+    // El tramo elegido a color pleno; los demas atenuados.
+    chart.data.datasets.forEach((d, k) => {
+      d.backgroundColor = points.map((_, j) => (j === i ? STATES[k].color : STATES[k].color + '66'));
+    });
     chart.update('none');
   };
 
@@ -135,6 +187,6 @@ export async function geoHistoryPage(view) {
   };
   document.addEventListener('keydown', onKey);
 
-  renderMap(mapDiv, points[last]);
+  renderMap(mapDiv, points[last], visible);
   show();
 }

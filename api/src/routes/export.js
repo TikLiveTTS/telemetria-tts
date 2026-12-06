@@ -7,6 +7,7 @@ const config = require('../config');
 const dashboard = require('../queries/dashboard');
 const insights = require('../queries/insights');
 const analysis = require('../queries/analysis');
+const firstSession = require('../queries/first-session');
 const { memo } = require('../memo');
 const { csvCell, exportCell } = require('../export-cells');
 
@@ -33,9 +34,6 @@ const DATASETS = {
                     first_seen_at, last_seen_at, total_sessions, total_minutes,
                     is_public, is_hidden, notes
                FROM creators ORDER BY last_seen_at DESC`,
-  // Primera sesion (apartado aparte): resumen por instalacion y su detalle.
-  'primera-sesion': `SELECT * FROM fs_installs ORDER BY created_at DESC`,
-  'primera-sesion-eventos': `SELECT * FROM fs_events ORDER BY machine_id, ms_since_install, seq`,
   events: `SELECT * FROM events WHERE ts > NOW() - INTERVAL '30 days' ORDER BY ts DESC`,
 };
 
@@ -125,6 +123,29 @@ router.get('/habits-:section.csv', async (req, res) => {
     const headers = Object.keys(rows[0]);
     res.write('﻿' + headers.join(',') + '\n');
     for (const r of rows) res.write(headers.map((h) => csvCell(r[h])).join(',') + '\n');
+    res.end();
+  } catch (err) {
+    console.error('[export]', err.message);
+    res.status(500).json({ error: 'Error interno' });
+  }
+});
+
+// Apartado "Nuevos": mismos filtros que la pantalla. CSV = resumen por
+// instalacion; JSON = resumen + eventos, para analizarlo entero.
+router.get('/nuevos.:format(csv|json)', async (req, res) => {
+  try {
+    const installs = await firstSession.cohort(firstSession.parseFilters(req.query));
+    const { format } = req.params;
+    res.setHeader('Content-Disposition', `attachment; filename="nuevos-${new Date().toISOString().slice(0, 10)}.${format}"`);
+    if (format === 'json') {
+      const events = await firstSession.events(installs.map((i) => i.machine_id));
+      return res.json({ installs, events });
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    if (!installs.length) return res.end('');
+    const headers = Object.keys(installs[0]);
+    res.write('\uFEFF' + headers.join(',') + '\n');
+    for (const row of installs) res.write(headers.map((h) => csvCell(row[h])).join(',') + '\n');
     res.end();
   } catch (err) {
     console.error('[export]', err.message);

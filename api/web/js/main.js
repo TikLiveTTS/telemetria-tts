@@ -15,7 +15,9 @@ import { settingsPage } from './pages/settings.js';
 import { blockedWordsPage, blockedWordsRefresh } from './pages/blocked-words.js';
 import { habitsPage } from './pages/habits.js';
 import { activationPage } from './pages/activation.js';
+import { newUsersPage, newUsersRefresh } from './pages/new-users.js';
 import { installMapPage } from './pages/install-map.js';
+import { accountFailuresPage } from './pages/account-failures.js';
 
 const loginEl = () => document.getElementById('login');
 const appEl = () => document.getElementById('app');
@@ -32,8 +34,10 @@ register('/sessions', sessionsPage, sessionsRefresh);
 register('/blocked-words', blockedWordsPage, blockedWordsRefresh);
 // Sin refresco: son agregados de dias; recargarlos cada 60 s solo haria parpadear los graficos.
 register('/habits', habitsPage, () => {});
+register('/new-users', newUsersPage, newUsersRefresh);
 register('/activation', activationPage, () => {});
 register('/install-map', installMapPage, () => {});
+register('/account-failures', accountFailuresPage, () => {});
 register('/settings', settingsPage, settingsPage);
 
 function showLogin() {

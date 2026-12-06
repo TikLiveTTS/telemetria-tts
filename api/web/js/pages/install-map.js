@@ -1,4 +1,6 @@
-import { api, qs } from '../api.js';
+import { api } from '../api.js';
+import { stackedBarChart, COLORS } from '../charts.js';
+import { downloadButtons } from '../download.js';
 import { el, num, skeleton, countryName, toast } from '../format.js';
 import { showInstall } from './geo.js';
 
@@ -40,11 +42,34 @@ const rangeLabel = (i) => (i === BREAKS.length - 1
 
 let map = null;
 let renderId = 0;
-// Periodo elegido: se conserva al volver a la pagina.
-let periodDays = 0;
-let periodBy = 'first';
-const PERIODS = [[0, 'Toda la historia'], [7, '7 dias'], [30, '30 dias'], [90, '3 meses'], [180, '6 meses'], [365, '1 ano']];
-const BYS = [['first', 'Instalaron en el periodo'], ['last', 'Activas en el periodo']];
+// Corte elegido: se conserva al volver a la pagina.
+const MODES = [['until', 'Total hasta el día'], ['day', 'Solo ese día'], ['range', 'Rango']];
+const cut = { mode: 'until', from: '', to: '' };
+
+// Todos los dias entre dos fechas 'AAAA-MM-DD', incluidos los que no tuvieron altas.
+function daysBetween(first, last) {
+  const days = [];
+  for (let t = Date.parse(first); t <= Date.parse(last); t += 86400000) days.push(new Date(t).toISOString().slice(0, 10));
+  return days;
+}
+
+const inCut = (day) => {
+  if (cut.mode === 'day') return day === cut.to;
+  if (cut.mode === 'range') return day >= cut.from && day <= cut.to;
+  return day <= cut.to;
+};
+
+// Conteo por pais a partir de las instalaciones del corte.
+function countByCountry(rows) {
+  const counts = new Map();
+  for (const r of rows) {
+    if (!r.country_code) continue;
+    const prev = counts.get(r.country_code) || { country_code: r.country_code, country: r.country, installs: 0 };
+    prev.installs += 1;
+    counts.set(r.country_code, prev);
+  }
+  return [...counts.values()];
+}
 
 export function destroyInstallMap() {
   if (map) { map.remove(); map = null; }
@@ -83,29 +108,39 @@ function build(rows, installPoints) {
   };
 }
 
-const fetchData = () => {
-  const period = { days: periodDays || null, by: periodDays ? periodBy : null };
-  return Promise.all([
-    api.get(`/api/dashboard/geo/countries${qs({ limit: 250, ...period })}`),
-    api.get(`/api/dashboard/geo/installs${qs(period)}`),
-  ]);
-};
-
-const subtitle = (d) => {
-  const what = !periodDays ? 'de toda la historia'
-    : periodBy === 'first' ? `instaladas en los ultimos ${periodDays} dias`
-      : `activas en los ultimos ${periodDays} dias`;
-  return `Instalaciones ${what} por pais: ${num(d.total)} en ${num(d.counts.length)} paises. Cuanto mas intenso, mas usuarios.`;
-};
+function subtitle(selected, d) {
+  const when = cut.mode === 'day' ? `nuevas el ${cut.to}`
+    : cut.mode === 'range' ? `nuevas del ${cut.from} al ${cut.to}`
+      : `acumuladas hasta el ${cut.to}`;
+  const noGeo = selected.length - d.pointsGeoJson.features.length;
+  return `${num(selected.length)} instalaciones ${when}, en ${num(d.counts.length)} países${noGeo ? ` (${num(noGeo)} sin punto en el mapa)` : ''}.`;
+}
 
 export async function installMapPage(view) {
   const myId = ++renderId;
   view.append(skeleton(3));
 
-  const [rows, installPoints] = await fetchData();
+  const installs = await api.get('/api/dashboard/geo/installs');
   if (myId !== renderId) return;
+  if (!installs.length) return view.replaceChildren(el('div', { class: 'card empty', text: 'Todavía no hay instalaciones.' }));
 
-  let data = build(rows, installPoints);
+  const today = new Date().toLocaleDateString('en-CA');
+  const days = daysBetween(installs[0].day, today > installs[installs.length - 1].day ? today : installs[installs.length - 1].day);
+  const perDay = new Map();
+  for (const r of installs) perDay.set(r.day, (perDay.get(r.day) || 0) + 1);
+  const counts = days.map((d) => perDay.get(d) || 0);
+  let running = 0;
+  const totals = counts.map((n) => (running += n));
+  cut.to = days.includes(cut.to) ? cut.to : days[days.length - 1];
+  cut.from = days.includes(cut.from) ? cut.from : days[Math.max(0, days.length - 30)];
+
+  let selected = [];
+  const select = () => {
+    selected = installs.filter((r) => inCut(r.day));
+    const points = selected.filter((r) => r.lat != null && r.lon != null);
+    return build(countByCountry(selected), points);
+  };
+  let data = select();
   let colors = gradient(Object.values(PALETTES)[0], BREAKS.length);
 
   const container = el('div', { style: 'height:520px;border-radius:var(--r-2, 8px);overflow:hidden' });
@@ -128,29 +163,42 @@ export async function installMapPage(view) {
     repaint();
   });
 
-  const subEl = el('div', { class: 'sub', text: subtitle(data) });
+  const subEl = el('div', { class: 'sub' });
+  const canvas = el('canvas', { 'aria-label': 'Instalaciones nuevas por día', role: 'img' });
+  let chart = null;
 
-  const reload = async () => {
-    try {
-      const [r, pts] = await fetchData();
-      if (myId !== renderId) return;
-      data = build(r, pts);
-      subEl.textContent = subtitle(data);
-      if (map && map.getSource('installs')) map.getSource('installs').setData(data.pointsGeoJson);
-      repaint();
-    } catch (err) {
-      toast(err.message, true);
+  const apply = () => {
+    if (cut.mode === 'range' && cut.from > cut.to) [cut.from, cut.to] = [cut.to, cut.from];
+    data = select();
+    subEl.textContent = subtitle(selected, data);
+    fromInput.value = cut.from;
+    toInput.value = cut.to;
+    fromWrap.hidden = cut.mode !== 'range';
+    slider.value = days.indexOf(cut.to);
+    modeButtons.forEach((b, i) => {
+      const on = MODES[i][0] === cut.mode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    if (chart) {
+      chart.data.datasets[0].backgroundColor = days.map((d) => (inCut(d) ? COLORS.accent : COLORS.muted + '60'));
+      chart.update('none');
     }
+    if (map && map.getSource('installs')) map.getSource('installs').setData(data.pointsGeoJson);
+    repaint();
   };
 
-  // "Instalaron / Activas" solo tiene sentido con un periodo elegido.
-  const byWrap = el('span');
-  const pick = (label, options, get, set) => {
-    const sel = el('select', { class: 'field', 'aria-label': label },
-      ...options.map(([v, text]) => el('option', { value: v, selected: String(v) === String(get()) }, text)));
-    sel.addEventListener('change', () => { set(sel.value); byWrap.hidden = !periodDays; reload(); });
-    return sel;
+  const dateInput = (label, key) => {
+    const input = el('input', { type: 'date', class: 'field', 'aria-label': label, min: days[0], max: days[days.length - 1] });
+    input.addEventListener('change', () => { if (input.value) { cut[key] = input.value; apply(); } });
+    return input;
   };
+  const fromInput = dateInput('Desde', 'from');
+  const toInput = dateInput('Fecha', 'to');
+  const fromWrap = el('span', {}, fromInput);
+  const modeButtons = MODES.map(([mode, text]) => el('button', { type: 'button', onclick: () => { cut.mode = mode; apply(); } }, text));
+  const slider = el('input', { type: 'range', min: 0, max: days.length - 1, 'aria-label': 'Recorrer los días' });
+  slider.addEventListener('input', () => { cut.to = days[Number(slider.value)]; apply(); });
 
   const toggle = (text, layers) => {
     const box = el('input', { type: 'checkbox', checked: true });
@@ -158,10 +206,6 @@ export async function installMapPage(view) {
       map.setLayoutProperty(id, 'visibility', box.checked ? 'visible' : 'none')));
     return el('label', { class: 'kpi-sub', style: 'margin:0;display:flex;align-items:center;gap:4px' }, box, text);
   };
-
-  byWrap.append(pick('Criterio del periodo', BYS, () => periodBy, (v) => { periodBy = v; }));
-  byWrap.hidden = !periodDays;
-  const periodSel = pick('Periodo', PERIODS, () => periodDays, (v) => { periodDays = Number(v); });
 
   const legend = el('div', { style: 'display:flex;align-items:center;gap:10px;margin-top:var(--s-3);flex-wrap:wrap' },
     el('span', { class: 'kpi-sub', style: 'margin:0', text: 'Instalaciones:' }),
@@ -175,10 +219,22 @@ export async function installMapPage(view) {
   view.replaceChildren(
     el('div', { class: 'page-head' },
       el('div', {}, el('h2', { text: 'Mapa de instalaciones' }), subEl),
-      el('div', { class: 'filters', style: 'margin:0' }, periodSel, byWrap)
+      el('div', { class: 'filters', style: 'margin:0' },
+        el('div', { class: 'seg', role: 'group', 'aria-label': 'Qué mostrar' }, ...modeButtons),
+        fromWrap, toInput,
+        ...downloadButtons(() => `instalaciones_${cut.mode === 'range' ? cut.from + '_' : ''}${cut.to}_${cut.mode}`, () => selected))
     ),
-    el('div', { class: 'card' }, container, legend),
+    el('div', { class: 'card' }, container, legend,
+      el('div', { class: 'section-title', style: 'margin-top:var(--s-5)', text: 'Instalaciones nuevas por día' }),
+      el('div', { class: 'chart-box', style: 'height:160px' }, canvas),
+      el('div', { class: 'geo-time' }, slider)),
   );
+
+  chart = stackedBarChart(canvas, days, [{ label: 'Nuevas ese día', data: counts, color: COLORS.accent }]);
+  chart.options.plugins.legend = { display: false };
+  chart.options.plugins.tooltip = { ...chart.options.plugins.tooltip, callbacks: { footer: ([item]) => `Total hasta ese día: ${num(totals[item.dataIndex])}` } };
+  chart.options.onClick = (_, els) => { if (els.length) { cut.to = days[els[0].index]; apply(); } };
+  apply();
 
   destroyInstallMap();
   map = new maplibregl.Map({

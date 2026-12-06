@@ -126,6 +126,26 @@ export function barChart(canvas, labels, data, { horizontal = false, color = COL
   });
 }
 
+// Barras apiladas: las series suman el total del tramo.
+export function stackedBarChart(canvas, labels, datasets) {
+  return build(canvas, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: datasets.map((d) => ({ backgroundColor: d.color, borderWidth: 0, barPercentage: 1, categoryPercentage: .85, ...d })),
+    },
+    options: {
+      ...base,
+      plugins: { ...base.plugins }, // copia: las paginas ocultan la leyenda en la suya
+      animation: false,
+      scales: {
+        x: { ...axis({ maxTicksLimit: 12, maxRotation: 0, autoSkip: true }), stacked: true },
+        y: { ...axis({ precision: 0 }), beginAtZero: true, stacked: true },
+      },
+    },
+  });
+}
+
 export function doughnutChart(canvas, labels, data) {
   return build(canvas, {
     type: 'doughnut',

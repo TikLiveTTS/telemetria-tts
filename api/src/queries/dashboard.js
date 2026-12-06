@@ -166,15 +166,7 @@ async function retention() {
   return rows;
 }
 
-// Filtro de tiempo opcional para los mapas: `days` > 0 acota por fecha de
-// instalacion (by = 'first') o por ultima vez vista (by = 'last').
-function periodClause({ days, by } = {}, params) {
-  if (!days) return '';
-  params.push(days);
-  return ` AND ${by === 'last' ? 'last_seen_at' : 'first_seen_at'} > NOW() - make_interval(days => $${params.length}::int)`;
-}
-
-async function countries(limit = 10, period = {}) {
+async function countries(limit = 10) {
   const params = [limit];
   const { rows } = await query(
     `SELECT MAX(country) AS country, country_code,
@@ -183,7 +175,7 @@ async function countries(limit = 10, period = {}) {
             SUM(total_minutes)::int AS minutes
        FROM installs
       WHERE ${REAL_INSTALL}
-        AND country IS NOT NULL${periodClause(period, params)}
+        AND country IS NOT NULL
       GROUP BY country_code
       ORDER BY installs DESC
       LIMIT $1`,
@@ -229,37 +221,6 @@ async function liveMap() {
     open: rows.filter((r) => r.st === 'open').length,
     idle_min: IDLE_MIN,
   };
-}
-
-// Una instalacion = un punto, en la ultima ubicacion conocida (la misma que
-// usan los puntos en vivo). Para el mapa de instalaciones.
-async function installPoints(period = {}) {
-  const params = [];
-  const { rows } = await query(
-    `SELECT machine_id, lat, lon, city, country, country_code
-       FROM installs
-      WHERE ${REAL_INSTALL} AND lat IS NOT NULL AND lon IS NOT NULL${periodClause(period, params)}`,
-    params
-  );
-  return rows;
-}
-
-// Historial del mapa: sesiones con ubicacion que estuvieron abiertas en los
-// ultimos `days` dias. Fin = cierre o ultimo latido; el cliente decide que
-// puntos pintar en cada instante. Sale de `sessions`, no hace falta tabla aparte.
-// ponytail: tope de 100k sesiones (~10 MB); agregar en el servidor si se llega.
-async function geoHistory(days = 2) {
-  const { rows } = await query(
-    `SELECT s.machine_id, s.lat, s.lon, s.city, s.country, s.country_code,
-            s.started_at AS start, COALESCE(s.ended_at, s.received_at) AS end
-       FROM sessions s
-      WHERE COALESCE(s.ended_at, s.received_at) > NOW() - make_interval(days => $1::int)
-        AND s.lat IS NOT NULL AND s.lon IS NOT NULL
-      ORDER BY s.started_at DESC
-      LIMIT 100000`,
-    [days]
-  );
-  return rows;
 }
 
 // Solo maquinas vistas en el periodo: cada install guarda su version ACTUAL,
@@ -514,7 +475,7 @@ async function systemStatus() {
 }
 
 module.exports = {
-  summary, daily, retention, countries, liveMap, geoHistory, installPoints, versions,
+  summary, daily, retention, countries, liveMap, versions,
   features, featureDetail, sessions, sessionEvents, installProfile,
   platformMix, systemStatus, liveUserIds, authFailures,
 };

@@ -298,3 +298,16 @@ code.snippet {
   nav .ico { display: none; }
   main { padding: var(--s-4); }
 }
+
+/* ── Nuevos ───────────────────────────────────────────────────────────── */
+.check { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); cursor: pointer; }
+.check input { accent-color: var(--accent); }
+a.btn { text-decoration: none; }
+.link { background: none; border: 0; cursor: pointer; }
+.meter-cell { width: 55%; }
+.meter { display: grid; grid-template-columns: 1fr 96px; align-items: center; gap: var(--s-3); }
+.meter-track { height: 8px; border-radius: var(--r-pill); background: var(--surface-3); overflow: hidden; }
+.meter-track span { display: block; height: 100%; background: var(--accent-2); transform-origin: left; }
+.meter b { font-size: var(--fs-xs); color: var(--text-dim); font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }

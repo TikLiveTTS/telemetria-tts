@@ -13,8 +13,8 @@ let mapReady = false;
 let pendingPoints = null; // llegados antes de que el mapa cargara
 const shown = new Set(['live']); // estados visibles; por defecto solo en live
 const allPoints = (live) => [...live.points.map((p) => ({ ...p, st: 'live' })), ...(live.other_points || [])];
-function applyFilter() {
-  if (mapReady && map.getLayer('point')) map.setFilter('point', ['in', ['get', 'st'], ['literal', [...shown]]]);
+export function applyFilter() {
+  if (mapReady && map.getLayer('point')) map.setFilter('point', ['in', ['get', 'st'], ['literal', [...visible]]]);
 }
 
 export function destroyMap() {
@@ -43,7 +43,10 @@ export function updateMapPoints(points) {
   if (source) source.setData(pointsToGeoJson(points));
 }
 
-export function renderMap(container, points) {
+// `visible`: estados que se pintan; el Historial pasa los suyos.
+let visible = shown;
+export function renderMap(container, points, states = shown) {
+  visible = states;
   destroyMap();
   pendingPoints = null;
 

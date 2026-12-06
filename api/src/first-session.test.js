@@ -82,9 +82,25 @@ if (!process.env.TEST_DATABASE_URL) {
     assert.equal(await store('fs-volvio', [event('app.closing')]), false);
     assert.equal((await row('fs-insiste')).returned_at, null, 'reabrir el primer día no es volver');
 
+    const panel = require('./queries/first-session');
+    const filtros = (extra) => panel.parseFilters(extra);
+    const data = await panel.overview(filtros({}));
+    assert.equal(data.funnel[0].label, 'Abrió la app');
+    assert.ok(data.funnel[0].installs >= 3);
+    assert.equal(data.failures.find((f) => f.reason === null && f.name === 'connect.failed').installs, 1);
+    const volvieron = await panel.cohort(filtros({ status: 'returned' }));
+    assert.deepEqual(volvieron.map((r) => r.machine_id).filter((id) => ids.includes(id)), ['fs-volvio']);
+    assert.equal((await panel.cohort(filtros({ status: '15' }))).filter((r) => ids.includes(r.machine_id)).length, 0);
+
     await pool.query(`UPDATE fs_installs SET created_at = NOW() - INTERVAL '91 days' WHERE machine_id = 'fs-nueva'`);
     await purgeExpired();
     assert.equal(await row('fs-nueva'), undefined);
     assert.equal(await countEvents('fs-nueva'), 0);
   });
 }
+
+test('los filtros del apartado Nuevos solo aceptan valores conocidos', () => {
+  const { parseFilters } = require('./queries/first-session');
+  assert.deepEqual(parseFilters({ days: '5', status: 'x; DROP', never: 'si' }), { days: 90, status: 'all', never: false });
+  assert.deepEqual(parseFilters({ days: '30', status: '60', never: '1' }), { days: 30, status: '60', never: true });
+});

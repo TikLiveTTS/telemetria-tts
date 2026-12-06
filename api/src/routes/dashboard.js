@@ -2,6 +2,8 @@
 
 const express = require('express');
 const q = require('../queries/dashboard');
+const history = require('../queries/history');
+const firstSession = require('../queries/first-session');
 const config = require('../config');
 const { runRollup, purgeOldEvents } = require('../jobs');
 const { ingestStatus } = require('../ingest');
@@ -50,6 +52,8 @@ function wrap(fn) {
   };
 }
 
+router.get('/nuevos', wrap((req) => firstSession.overview(firstSession.parseFilters(req.query))));
+router.get('/nuevos/:machineId/events', wrap((req) => firstSession.events([req.params.machineId])));
 router.get('/summary',    wrap((req) => q.summary(periodDays(req))));
 router.get('/daily',      wrap((req) => { const unit = dailyUnit(req); return memo(`daily:${unit}`, (d) => q.daily(d, unit), periodDays(req)); }));
 router.get('/retention',  wrap(() => q.retention()));
@@ -79,15 +83,11 @@ router.get('/habits', (req, res) => {
 });
 router.get('/activation', wrap((req) => memo('activation', insights.activation, periodDays(req))));
 router.get('/features',   wrap((req) => memo('features', q.features, periodDays(req))));
-// Filtro de tiempo de los mapas: ?days=N (0 = toda la historia) y ?by=first|last.
-function mapPeriod(req) {
-  const n = parseInt(req.query.days, 10);
-  return { days: Number.isFinite(n) ? Math.min(3650, Math.max(0, n)) : 0, by: req.query.by === 'last' ? 'last' : 'first' };
-}
-router.get('/geo/installs',  wrap((req) => q.installPoints(mapPeriod(req))));
-router.get('/geo/countries', wrap((req) => q.countries(Math.min(250, parseInt(req.query.limit, 10) || 10), mapPeriod(req))));
+router.get('/geo/installs',  wrap(() => history.installTimeline()));
+router.get('/geo/countries', wrap((req) => q.countries(Math.min(250, parseInt(req.query.limit, 10) || 10))));
 router.get('/geo/live',      wrap(() => q.liveMap()));
-router.get('/geo/history',   wrap((req) => q.geoHistory(Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 2)))));
+router.get('/geo/history',   wrap((req) => history.geoHistory(Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 2)))));
+router.get('/auth-failures/detail', wrap((req) => history.authFailureDetail(periodDays(req))));
 router.get('/blocked-words', wrap((req) => blockedWords.ranking(blockedWordsOptions(req))));
 router.get('/blocked-words/summary', wrap((req) => blockedWords.summary(blockedWordsOptions(req))));
 
