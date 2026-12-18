@@ -75,7 +75,8 @@ nav a:hover, .nav-logout:hover { background: var(--surface-2); color: var(--text
 nav a.active { background: var(--accent-dim); color: var(--accent-text); font-weight: 600; }
 nav .ico { width: 18px; text-align: center; opacity: .9; }
 
-main { padding: var(--s-6); max-width: 1500px; }
+/* min-width:0: una tabla ancha se desplaza dentro de su caja, no estira la pagina. */
+main { padding: var(--s-6); max-width: 1500px; min-width: 0; }
 
 /* ── Controles ────────────────────────────────────────────────────────── */
 .btn {
