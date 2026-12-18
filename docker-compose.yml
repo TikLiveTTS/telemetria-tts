@@ -39,7 +39,8 @@ services:
     volumes:
       - fotos:/data/fotos
     ports:
-      - "${PORT:-4000}:4000"
+      # Solo local: el trafico publico entra por el proxy (caddy), con TLS.
+      - "127.0.0.1:${PORT:-4000}:4000"
     restart: unless-stopped
 
   caddy:
