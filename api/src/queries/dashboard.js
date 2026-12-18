@@ -41,6 +41,10 @@ const LIVE_STATE = `(CASE
   WHEN ${APP_OPEN} THEN 'open'
   ELSE 'closed' END)`;
 
+// Inicio del primero de los ultimos `n` dias locales (hoy incluido), que es la
+// misma ventana que usa el MAU de Habitos. $2 es la zona horaria.
+const startOfLastDays = (n) => `((((NOW() AT TIME ZONE $2)::date - (${n} - 1))::timestamp) AT TIME ZONE $2)`;
+
 // KPIs de cabecera. `prev_*` permite mostrar el delta contra el periodo
 // anterior de la misma longitud.
 async function summary(days) {
@@ -52,20 +56,20 @@ async function summary(days) {
        (SELECT COUNT(DISTINCT machine_id) FROM sessions
          WHERE (started_at AT TIME ZONE $2)::date = (NOW() AT TIME ZONE $2)::date)::int AS active_today,
        (SELECT COUNT(DISTINCT machine_id) FROM sessions
-         WHERE started_at > NOW() - make_interval(days => $1::int))::int AS active_period,
+         WHERE started_at >= ${startOfLastDays('$1::int')})::int AS active_period,
        (SELECT COUNT(*) FROM installs
          WHERE ${REAL_INSTALL}
            AND (first_seen_at AT TIME ZONE $2)::date = (NOW() AT TIME ZONE $2)::date)::int AS new_today,
        (SELECT COUNT(*) FROM installs
          WHERE ${REAL_INSTALL}
-           AND first_seen_at > NOW() - make_interval(days => $1::int))::int AS new_period,
+           AND first_seen_at >= ${startOfLastDays('$1::int')})::int AS new_period,
        (SELECT COUNT(*) FROM installs
          WHERE ${REAL_INSTALL}
-           AND first_seen_at > NOW() - make_interval(days => $1::int * 2)
-           AND first_seen_at <= NOW() - make_interval(days => $1::int))::int AS new_prev_period,
+           AND first_seen_at >= ${startOfLastDays('$1::int * 2')}
+           AND first_seen_at < ${startOfLastDays('$1::int')})::int AS new_prev_period,
        (SELECT COUNT(DISTINCT machine_id) FROM sessions
-         WHERE started_at > NOW() - make_interval(days => $1::int * 2)
-           AND started_at <= NOW() - make_interval(days => $1::int))::int AS active_prev_period,
+         WHERE started_at >= ${startOfLastDays('$1::int * 2')}
+           AND started_at < ${startOfLastDays('$1::int')})::int AS active_prev_period,
        (SELECT ROUND(AVG(session_duration_minutes)::numeric, 1) FROM sessions
          WHERE session_duration_minutes IS NOT NULL
            AND started_at > NOW() - make_interval(days => $1::int)) AS avg_session_min,
@@ -108,14 +112,14 @@ async function daily(days, unit = 'day') {
               COUNT(*)::int AS sessions,
               COUNT(DISTINCT machine_id)::int AS users
          FROM sessions
-        WHERE started_at > NOW() - make_interval(days => $1::int)
+        WHERE started_at >= ${startOfLastDays('$1::int')}
         GROUP BY 1
      ),
      n AS (
        SELECT date_trunc($3, (first_seen_at AT TIME ZONE $2)::date)::date AS day, COUNT(*)::int AS installs
          FROM installs
         WHERE ${REAL_INSTALL}
-          AND first_seen_at > NOW() - make_interval(days => $1::int)
+          AND first_seen_at >= ${startOfLastDays('$1::int')}
         GROUP BY 1
      )
      SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
