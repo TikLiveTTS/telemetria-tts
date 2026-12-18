@@ -8,8 +8,21 @@ const { parseBatch, ID_RE } = require('./middleware/validate');
 
 // ponytail: se reinicia al reiniciar la API; persistirla cuando haga falta historial entre reinicios.
 const ingestFailures = { batches: 0, events: 0 };
-// ponytail: idem, cuenta batches aceptados con el token compartido (clientes sin firma HMAC).
-let legacyIngestCount = 0;
+// ponytail: idem. Contadores de autenticacion de ingesta, por causa:
+//  legacy_ingest_batches      aceptado con token, sin cabeceras de firma (cliente viejo)
+//  auth_fallback_no_secret    firmado, el servidor no tiene secreto de ese machine_id -> token
+//  auth_fallback_bad_signature firmado, la firma no coincide con el secreto guardado -> token
+//  auth_rejected_stale_ts     firmado con ts fuera de ventana (401)
+//  auth_rejected_replayed_nonce firma valida con nonce ya usado (401)
+//  auth_rejected_bad_token    sin firma valida y sin token valido (401)
+const authCounters = {
+  legacy_ingest_batches: 0,
+  auth_fallback_no_secret: 0,
+  auth_fallback_bad_signature: 0,
+  auth_rejected_stale_ts: 0,
+  auth_rejected_replayed_nonce: 0,
+  auth_rejected_bad_token: 0,
+};
 
 class SessionOwnershipError extends Error {}
 
@@ -27,12 +40,16 @@ function ingestStatus() {
   return {
     ingest_failed_batches: ingestFailures.batches,
     ingest_failed_events: ingestFailures.events,
-    legacy_ingest_batches: legacyIngestCount,
+    ...authCounters,
   };
 }
 
+function recordAuthEvent(name) {
+  if (name in authCounters) authCounters[name] += 1;
+}
+
 function recordLegacyIngest() {
-  legacyIngestCount += 1;
+  recordAuthEvent('legacy_ingest_batches');
 }
 
 // Identificador corto y estable que se muestra en el panel. Se genera una
@@ -310,4 +327,5 @@ module.exports = {
   registerHandler,
   ingestStatus,
   recordLegacyIngest,
+  recordAuthEvent,
 };
