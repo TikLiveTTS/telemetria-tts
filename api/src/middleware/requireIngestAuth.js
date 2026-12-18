@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { pool } = require('../db');
 const { requireIngestToken, hasValidIngestToken } = require('./requireIngestToken');
 const { recordLegacyIngest, recordAuthEvent } = require('../ingest');
+const stats = require('../ingest-stats');
 
 const SIGNATURE_WINDOW_MS = 5 * 60 * 1000;
 
@@ -95,8 +96,8 @@ const FALLBACK_REASONS = {
 };
 const REJECT_REASONS = { stale_ts: 'auth_rejected_stale_ts', replayed_nonce: 'auth_rejected_replayed_nonce' };
 
-function unauthorized(res, metric) {
-  recordAuthEvent(metric);
+function unauthorized(res, metric, machineId) {
+  recordAuthEvent(metric, machineId);
   return res.status(401).json({ error: 'Unauthorized' });
 }
 
@@ -118,10 +119,13 @@ async function requireIngestAuth(req, res, next) {
   } catch (err) {
     return next(err);
   }
-  if (reason === 'ok') return next();
-  if (REJECT_REASONS[reason]) return unauthorized(res, REJECT_REASONS[reason]);
-  if (!hasValidIngestToken(req)) return unauthorized(res, 'auth_rejected_bad_token');
-  recordAuthEvent(FALLBACK_REASONS[reason]);
+  if (reason === 'ok') {
+    stats.count('auth_signed_ok');
+    return next();
+  }
+  if (REJECT_REASONS[reason]) return unauthorized(res, REJECT_REASONS[reason], signed.machineId);
+  if (!hasValidIngestToken(req)) return unauthorized(res, 'auth_rejected_bad_token', signed.machineId);
+  recordAuthEvent(FALLBACK_REASONS[reason], signed.machineId);
   next();
 }
 
