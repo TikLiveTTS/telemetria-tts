@@ -34,6 +34,8 @@ services:
       TZ: ${TZ:-America/Guayaquil}
       TZ_DISPLAY: ${TZ_DISPLAY:-America/Guayaquil}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-*}
+      # "true" solo durante un despliegue que deba aplicar migraciones.
+      AUTO_MIGRATE: ${AUTO_MIGRATE:-false}
       AVATAR_DIR: /data/fotos
     volumes:
       - fotos:/data/fotos
