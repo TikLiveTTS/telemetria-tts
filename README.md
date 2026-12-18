@@ -70,8 +70,14 @@ de conectores emite directo desde el proceso principal o `server.js`.
 
 3. **Deploy the stack.**
 
-Para actualizar: en el stack, **Pull and redeploy**. Las migraciones de base de
-datos se aplican solas al arrancar y son idempotentes.
+Para actualizar: en el stack, **Pull and redeploy**. Las migraciones solo se
+aplican solas sobre una base vacia. Con datos, la API **no arranca** si hay
+pendientes; haz una copia y ejecutalas a proposito:
+
+```bash
+docker compose run --rm api node db/migrate.js --status
+docker compose run --rm api node db/migrate.js --apply
+```
 
 La imagen de `api` **no se construye en tu servidor**: se descarga ya lista
 desde GHCR, publicada por un GitHub Action (`.github/workflows/build-api.yml`)

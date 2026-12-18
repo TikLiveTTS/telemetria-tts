@@ -7,7 +7,7 @@ const cookieParser = require('cookie-parser');
 
 const config = require('./config');
 const { pool, waitForDb } = require('./db');
-const { migrate } = require('../db/migrate');
+const { migrateOnBoot } = require('../db/migrate');
 const jobs = require('./jobs');
 const stats = require('./ingest-stats');
 
@@ -111,7 +111,7 @@ app.use((req, res) => res.status(404).json({ error: 'not found' }));
 // ── Arranque ───────────────────────────────────────────────────────────────
 async function main() {
   await waitForDb();
-  await migrate();
+  await migrateOnBoot();
   jobs.start();
   stats.start();
 
