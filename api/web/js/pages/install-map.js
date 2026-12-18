@@ -3,6 +3,7 @@ import { stackedBarChart, COLORS } from '../charts.js';
 import { downloadButtons } from '../download.js';
 import { el, num, skeleton, countryName, toast } from '../format.js';
 import { showInstall } from './geo.js';
+import { flatMap, hasWebGL } from '../flatmap.js';
 
 // Mapa coroplético: cada pais se colorea segun cuantas instalaciones ha
 // tenido en toda la historia. Poligonos de Natural Earth 1:110m (v5.1.2)
@@ -121,7 +122,7 @@ export async function installMapPage(view) {
   view.append(skeleton(3));
 
   const installs = await api.get('/api/dashboard/geo/installs');
-  if (myId !== renderId) return;
+  if (myId !== renderId || !view.isConnected) return;
   if (!installs.length) return view.replaceChildren(el('div', { class: 'card empty', text: 'Todavía no hay instalaciones.' }));
 
   const today = new Date().toLocaleDateString('en-CA');
@@ -148,8 +149,25 @@ export async function installMapPage(view) {
   const paintLegend = () => swatches.forEach((sw, i) => { sw.style.background = colors[i]; });
   paintLegend();
 
+  let flat = null; // mapa SVG cuando no hay WebGL
+
+  // Mismos tramos y colores que el mapa normal.
+  const colorFor = (n) => (n ? colors[BREAKS.filter((limit) => n >= limit).length - 1] : 'var(--surface-3)');
+  const paintFlat = () => {
+    flat.colorCountries((code, name) => {
+      const installsHere = data.byCode.get(code)?.installs || 0;
+      return { fill: colorFor(installsHere), title: `${countryName(code, name)}: ${num(installsHere)} instalaciones` };
+    });
+    flat.setPoints(selected.filter((r) => r.lat != null && r.lon != null).map((r) => ({
+      lat: r.lat, lon: r.lon, color: colorFor(data.byCode.get((r.country_code || '').toUpperCase())?.installs),
+      title: [r.city, countryName(r.country_code, r.country)].filter(Boolean).join(', '),
+      onSelect: () => showInstall(r.machine_id),
+    })));
+  };
+
   // Aplica `data` y `colors` al mapa ya cargado, sin recrearlo (se conserva el zoom).
   const repaint = () => {
+    if (flat) return paintFlat();
     if (!map || !map.getLayer('countries-fill')) return;
     map.setPaintProperty('countries-fill', 'fill-color', fillColor(data.installs, colors));
     map.setPaintProperty('installs-points', 'circle-color', fillColor(data.pointInstalls, colors));
@@ -237,6 +255,13 @@ export async function installMapPage(view) {
   apply();
 
   destroyInstallMap();
+  if (!hasWebGL()) {
+    // Los interruptores de capas no aplican al SVG.
+    legend.querySelectorAll('input[type="checkbox"]').forEach((box) => { box.closest('label').hidden = true; });
+    flat = flatMap(container);
+    paintFlat();
+    return;
+  }
   map = new maplibregl.Map({
     container, style: BASEMAP_STYLE, center: [10, 20], zoom: 1.1,
     attributionControl: { compact: true },

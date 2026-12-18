@@ -7,10 +7,12 @@ const cookieParser = require('cookie-parser');
 
 const config = require('./config');
 const { pool, waitForDb } = require('./db');
-const { migrate } = require('../db/migrate');
+const { migrateOnBoot } = require('../db/migrate');
 const jobs = require('./jobs');
+const { tzMiddleware } = require('./request-tz');
+const stats = require('./ingest-stats');
 
-const { ingestHandler, legacyPingHandler, registerHandler } = require('./ingest');
+const { ingestHandler, legacyPingHandler, registerHandler, recoverHandler } = require('./ingest');
 const { firstSessionHandler } = require('./first-session');
 const { makeRateLimit } = require('./middleware/rateLimit');
 const { requireAuth } = require('./middleware/requireAuth');
@@ -61,10 +63,14 @@ app.use(express.json({ limit: config.maxBodyBytes }));
 app.use(healthRoutes);
 app.use(publicRoutes);
 
+// Antes de los limites y la autenticacion: cuenta tambien lo rechazado.
+app.use(['/api/ingest', '/api/ping'], stats.track);
+
 const ingestLimit = makeRateLimit({ max: 60, windowMs: 60 * 1000 });
 // El token compartido queda solo como credencial de arranque para registrar
 // el secreto HMAC de cada instalacion.
 app.post('/api/ingest/register', ingestLimit, requireIngestToken, registerHandler);
+app.post('/api/ingest/recover', makeRateLimit({ max: 10, windowMs: 60 * 1000 }), requireIngestToken, recoverHandler);
 app.post('/api/ingest', ingestLimit, requireIngestAuth, ingestHandler);
 app.post('/api/ping', ingestLimit, requireIngestAuth, legacyPingHandler);
 
@@ -75,6 +81,7 @@ app.post('/api/first-session', makeRateLimit({ max: 300, windowMs: 60 * 1000 }),
 app.use('/api/auth', authRoutes);
 
 // ── Protegido ──────────────────────────────────────────────────────────────
+app.use(['/api/dashboard', '/api/export'], tzMiddleware);
 app.use('/api/dashboard/creators', requireAuth, creatorRoutes);
 app.use('/api/dashboard', requireAuth, dashboardRoutes);
 app.use('/api/export', requireAuth, exportRoutes);
@@ -106,8 +113,9 @@ app.use((req, res) => res.status(404).json({ error: 'not found' }));
 // ── Arranque ───────────────────────────────────────────────────────────────
 async function main() {
   await waitForDb();
-  await migrate();
+  await migrateOnBoot();
   jobs.start();
+  stats.start();
 
   const server = app.listen(config.port, () => {
     console.log(`[api] escuchando en :${config.port}`);
@@ -121,7 +129,7 @@ async function main() {
   const shutdown = async (signal) => {
     console.log(`[api] ${signal} recibido, cerrando...`);
     server.close(() => {
-      pool.end().finally(() => process.exit(0));
+      stats.flush().finally(() => pool.end().finally(() => process.exit(0)));
     });
     setTimeout(() => process.exit(1), 10000).unref();
   };

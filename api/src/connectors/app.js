@@ -10,7 +10,13 @@ async function handle(ctx, event) {
 
   if (event.name === 'startup') {
     await client.query(
-      'UPDATE sessions SET started_at = $2, received_at = NOW() WHERE session_id = $1',
+      // Un `shutdown` anterior a este arranque venia en la cola de la ejecucion
+      // previa (la app aun no etiqueta cada evento con su sesion): se deshace.
+      `UPDATE sessions
+          SET started_at = $2, received_at = NOW(),
+              ended_at = CASE WHEN ended_at >= $2 THEN ended_at END,
+              session_duration_minutes = CASE WHEN ended_at >= $2 THEN session_duration_minutes END
+        WHERE session_id = $1`,
       [session_id, event.ts]
     );
     return;

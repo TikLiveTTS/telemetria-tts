@@ -1,4 +1,5 @@
-import { api, setUnauthorizedHandler } from './api.js';
+import { api, state, withTz, setUnauthorizedHandler } from './api.js';
+import { productPage } from './pages/product.js';
 import { register, startRouter, renderCurrent, refreshCurrent } from './router.js';
 import { initDrawer, closeDrawer } from './drawer.js';
 import { initModal } from './modal.js';
@@ -36,6 +37,7 @@ register('/blocked-words', blockedWordsPage, blockedWordsRefresh);
 register('/habits', habitsPage, () => {});
 register('/new-users', newUsersPage, newUsersRefresh);
 register('/activation', activationPage, () => {});
+register('/product', productPage, () => {});
 register('/install-map', installMapPage, () => {});
 register('/account-failures', accountFailuresPage, () => {});
 register('/settings', settingsPage, settingsPage);
@@ -83,7 +85,45 @@ async function dataRefresh() {
   }
 }
 
+const TIMEZONES = ['America/Guayaquil', 'America/Bogota', 'America/Lima', 'America/Mexico_City',
+  'America/Santiago', 'America/Argentina/Buenos_Aires', 'Europe/Madrid', 'UTC'];
+
+// Que paginas no obedecen (del todo) al periodo de la cabecera, y por que.
+const PERIOD_NOTES = {
+  overview: 'La gráfica de actividad tiene su propio rango y la retención usa 90 días.',
+  creators: 'Esta página es histórica: no usa el periodo.',
+  geo: 'En vivo y acumulado histórico: no usan el periodo.',
+  'geo-history': 'Esta página tiene su propio rango.',
+  'install-map': 'Esta página tiene su propio corte de fechas.',
+  'new-users': 'Esta página tiene sus propios filtros.',
+  sessions: 'La tabla muestra todas las sesiones: no usa el periodo.',
+  settings: 'Estado actual del servicio: no usa el periodo.',
+  features: 'Totales diarios, cortados en la zona horaria del servidor.',
+  product: 'Días completos (sin hoy), cortados en la zona horaria del servidor.',
+};
+
+function paintPeriodNote() {
+  const page = location.hash.slice(2).split(/[/?]/)[0] || 'overview';
+  document.getElementById('period-note').textContent = PERIOD_NOTES[page] || '';
+}
+
+function wireFilters() {
+  const days = document.getElementById('f-days');
+  const tz = document.getElementById('f-tz');
+  tz.append(new Option('Zona del servidor', ''), ...TIMEZONES.map((name) => new Option(name, name)));
+  days.addEventListener('change', () => { state.days = Number(days.value); fullRefresh(); });
+  tz.addEventListener('change', () => { state.tz = tz.value; fullRefresh(); });
+  window.addEventListener('hashchange', paintPeriodNote);
+  paintPeriodNote();
+  // Las descargas son enlaces normales: se les pone la zona al hacer clic.
+  document.addEventListener('click', (e) => {
+    const link = e.target.closest('a[href^="/api/export/"]');
+    if (link) link.setAttribute('href', withTz(link.getAttribute('href')));
+  }, true);
+}
+
 function wireChrome() {
+  wireFilters();
   document.getElementById('btn-logout').addEventListener('click', async () => {
     await api.post('/api/auth/logout').catch(() => {});
     showLogin();

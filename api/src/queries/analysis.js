@@ -7,7 +7,7 @@
 // puntual. Si events crece mucho, leer de feature_daily o cachear con memo.
 
 const { query } = require('../db');
-const config = require('../config');
+const { currentTz } = require('../request-tz');
 
 const CHURN_DAYS = 14;
 
@@ -88,7 +88,9 @@ async function analysisRows() {
             COALESCE(b.returned_next_day, FALSE) AS returned_next_day,
             COALESCE(b.returned_within_7d, FALSE) AS returned_within_7d,
             COALESCE(b.returned_within_30d, FALSE) AS returned_within_30d,
-            ROUND((GREATEST(0, EXTRACT(EPOCH FROM (c.first_connect_at - i.first_seen_at)) / 60))::numeric, 1) AS minutes_to_first_connect,
+            CASE WHEN c.first_connect_at IS NOT NULL THEN
+              ROUND((GREATEST(0, EXTRACT(EPOCH FROM (c.first_connect_at - i.first_seen_at)) / 60))::numeric, 1)
+            END AS minutes_to_first_connect,
             p.platforms_used, COALESCE(p.n_platforms, 0) AS n_platforms,
             COALESCE(e.events_90d, 0) AS events_90d, COALESCE(e.distinct_features_90d, 0) AS distinct_features_90d,
             t.top_features_90d,
@@ -103,7 +105,7 @@ async function analysisRows() {
        LEFT JOIN conn c USING (machine_id)
        LEFT JOIN cr ON cr.user_id = i.user_id
       ORDER BY i.first_seen_at`,
-    [config.tzDisplay, CHURN_DAYS]
+    [currentTz(), CHURN_DAYS]
   );
   return rows;
 }

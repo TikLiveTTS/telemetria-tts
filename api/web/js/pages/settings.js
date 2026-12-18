@@ -28,7 +28,10 @@ export async function settingsPage(view) {
   const myId = ++renderId;
   view.append(skeleton(3));
 
-  const s = await api.get('/api/dashboard/status');
+  const [s, health] = await Promise.all([
+    api.get('/api/dashboard/status'),
+    api.get('/api/dashboard/health-telemetry?hours=24'),
+  ]);
   if (myId !== renderId) return; // se navego a otra pagina mientras esperaba
   const base = location.origin;
 
@@ -65,6 +68,8 @@ export async function settingsPage(view) {
         )
       )
     ),
+
+    healthCard(health),
 
     el('div', { class: 'card', style: 'margin-bottom:var(--s-5)' },
       el('div', { class: 'section-title', text: 'Widget de creadores para tu web' }),
@@ -114,6 +119,49 @@ export async function settingsPage(view) {
       )
     )
   );
+}
+
+const AUTH_LABELS = {
+  auth_signed_ok: 'Firma verificada',
+  legacy_ingest_batches: 'Sin firma (app antigua)',
+  auth_fallback_no_secret: 'Aceptado sin credencial registrada',
+  auth_fallback_bad_signature: 'Aceptado con credencial desincronizada',
+  auth_rejected_stale_ts: 'Rechazado: reloj desviado',
+  auth_rejected_replayed_nonce: 'Rechazado: petición repetida',
+  auth_rejected_bad_token: 'Rechazado: sin token válido',
+  register_mismatch: 'Registro con otra credencial',
+  recover_ok: 'Credenciales recuperadas',
+  recover_rejected: 'Códigos de recuperación rechazados',
+  persist_failed: 'Lotes que no se pudieron guardar',
+};
+
+const ms = (value) => (value === null ? '—' : `≤ ${num(value)} ms`);
+const sumStatus = (totals, digit) => Object.entries(totals)
+  .filter(([key]) => key.startsWith(`status_${digit}`))
+  .reduce((acc, [, value]) => acc + value, 0);
+
+// Salud de la ingesta en las ultimas 24 h. Sin datos no es lo mismo que cero.
+function healthCard({ totals, latency_ms: latency, affected, pool }) {
+  const title = el('div', { class: 'section-title', text: 'Salud de la telemetría (24 h)' });
+  if (!totals.requests) {
+    return el('div', { class: 'card', style: 'margin-bottom:var(--s-5)' }, title,
+      el('div', { class: 'empty', text: 'Todavía no hay mediciones.' }));
+  }
+  const installs = new Map(affected.map((a) => [a.reason, a.installs]));
+  const rows = [
+    ['Peticiones', num(totals.requests)],
+    ['Eventos guardados', num(totals.events_accepted || 0)],
+    ['Errores 4xx / 5xx', `${num(sumStatus(totals, 4))} / ${num(sumStatus(totals, 5))}`],
+    ['Latencia P50 / P95 / P99', `${ms(latency.p50)} · ${ms(latency.p95)} · ${ms(latency.p99)}`],
+    ['Conexiones a PostgreSQL', `${pool.total} abiertas, ${pool.idle} libres, ${pool.waiting} en espera`],
+    ...Object.entries(AUTH_LABELS)
+      .filter(([key]) => totals[key])
+      .map(([key, label]) => [label, installs.has(key)
+        ? `${num(totals[key])} (${num(installs.get(key))} instalaciones)`
+        : num(totals[key])]),
+  ];
+  return el('div', { class: 'card', style: 'margin-bottom:var(--s-5)' }, title,
+    el('dl', { class: 'kv' }, ...rows.flatMap(([label, value]) => [el('dt', { text: label }), el('dd', { text: value })])));
 }
 
 async function run(event, url, message) {

@@ -2,8 +2,8 @@
 
 const { query } = require('../db');
 const config = require('../config');
+const { currentTz } = require('../request-tz');
 
-const TZ = config.tzDisplay;
 const REAL_INSTALL = "machine_id NOT LIKE 'manual:%'";
 
 // Unica definicion de "app abierta" que comparten /summary, /geo/live y
@@ -41,6 +41,10 @@ const LIVE_STATE = `(CASE
   WHEN ${APP_OPEN} THEN 'open'
   ELSE 'closed' END)`;
 
+// Inicio del primero de los ultimos `n` dias locales (hoy incluido), que es la
+// misma ventana que usa el MAU de Habitos. $2 es la zona horaria.
+const startOfLastDays = (n) => `((((NOW() AT TIME ZONE $2)::date - (${n} - 1))::timestamp) AT TIME ZONE $2)`;
+
 // KPIs de cabecera. `prev_*` permite mostrar el delta contra el periodo
 // anterior de la misma longitud.
 async function summary(days) {
@@ -52,26 +56,26 @@ async function summary(days) {
        (SELECT COUNT(DISTINCT machine_id) FROM sessions
          WHERE (started_at AT TIME ZONE $2)::date = (NOW() AT TIME ZONE $2)::date)::int AS active_today,
        (SELECT COUNT(DISTINCT machine_id) FROM sessions
-         WHERE started_at > NOW() - make_interval(days => $1::int))::int AS active_period,
+         WHERE started_at >= ${startOfLastDays('$1::int')})::int AS active_period,
        (SELECT COUNT(*) FROM installs
          WHERE ${REAL_INSTALL}
            AND (first_seen_at AT TIME ZONE $2)::date = (NOW() AT TIME ZONE $2)::date)::int AS new_today,
        (SELECT COUNT(*) FROM installs
          WHERE ${REAL_INSTALL}
-           AND first_seen_at > NOW() - make_interval(days => $1::int))::int AS new_period,
+           AND first_seen_at >= ${startOfLastDays('$1::int')})::int AS new_period,
        (SELECT COUNT(*) FROM installs
          WHERE ${REAL_INSTALL}
-           AND first_seen_at > NOW() - make_interval(days => $1::int * 2)
-           AND first_seen_at <= NOW() - make_interval(days => $1::int))::int AS new_prev_period,
+           AND first_seen_at >= ${startOfLastDays('$1::int * 2')}
+           AND first_seen_at < NOW() - make_interval(days => $1::int))::int AS new_prev_period,
        (SELECT COUNT(DISTINCT machine_id) FROM sessions
-         WHERE started_at > NOW() - make_interval(days => $1::int * 2)
-           AND started_at <= NOW() - make_interval(days => $1::int))::int AS active_prev_period,
+         WHERE started_at >= ${startOfLastDays('$1::int * 2')}
+           AND started_at < NOW() - make_interval(days => $1::int))::int AS active_prev_period,
        (SELECT ROUND(AVG(session_duration_minutes)::numeric, 1) FROM sessions
          WHERE session_duration_minutes IS NOT NULL
            AND started_at > NOW() - make_interval(days => $1::int)) AS avg_session_min,
        (SELECT COUNT(*) FROM creators WHERE NOT is_hidden)::int AS creators_total,
        (SELECT COUNT(*) FROM creators WHERE is_public AND NOT is_hidden)::int AS creators_public`,
-    [days, TZ]
+    [days, currentTz()]
   );
   const live = await liveCounts();
   return { ...rows[0], ...live, live_idle_min: IDLE_MIN };
@@ -103,28 +107,32 @@ async function daily(days, unit = 'day') {
          $4::interval
        )::date AS day
      ),
+     -- Antes del primer dato no hay ceros: no se estaba midiendo (el grafico deja hueco).
+     first AS (
+       SELECT date_trunc($3, (MIN(started_at) AT TIME ZONE $2)::date)::date AS since FROM sessions
+     ),
      s AS (
        SELECT date_trunc($3, (started_at AT TIME ZONE $2)::date)::date AS day,
               COUNT(*)::int AS sessions,
               COUNT(DISTINCT machine_id)::int AS users
          FROM sessions
-        WHERE started_at > NOW() - make_interval(days => $1::int)
+        WHERE started_at >= ${startOfLastDays('$1::int')}
         GROUP BY 1
      ),
      n AS (
        SELECT date_trunc($3, (first_seen_at AT TIME ZONE $2)::date)::date AS day, COUNT(*)::int AS installs
          FROM installs
         WHERE ${REAL_INSTALL}
-          AND first_seen_at > NOW() - make_interval(days => $1::int)
+          AND first_seen_at >= ${startOfLastDays('$1::int')}
         GROUP BY 1
      )
      SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
-            COALESCE(s.sessions, 0) AS sessions,
-            COALESCE(s.users, 0)    AS users,
-            COALESCE(n.installs, 0) AS installs
-       FROM d LEFT JOIN s USING (day) LEFT JOIN n USING (day)
+            CASE WHEN d.day >= first.since THEN COALESCE(s.sessions, 0) END AS sessions,
+            CASE WHEN d.day >= first.since THEN COALESCE(s.users, 0) END    AS users,
+            CASE WHEN d.day >= first.since THEN COALESCE(n.installs, 0) END AS installs
+       FROM d CROSS JOIN first LEFT JOIN s USING (day) LEFT JOIN n USING (day)
       ORDER BY d.day`,
-    [days, TZ, unit, step]
+    [days, currentTz(), unit, step]
   );
   return rows;
 }
@@ -161,7 +169,7 @@ async function retention() {
        FROM ret
       GROUP BY 1
       ORDER BY 1`,
-    [TZ]
+    [currentTz()]
   );
   return rows;
 }
@@ -262,7 +270,7 @@ async function features(days) {
       WHERE f.day > (NOW() AT TIME ZONE $2)::date - $1::int
       GROUP BY 1, 2
       ORDER BY count DESC`,
-    [days, TZ]
+    [days, currentTz()]
   );
   return rows;
 }
@@ -275,7 +283,7 @@ async function featureDetail(connector, days) {
       WHERE connector = $1
         AND day > (NOW() AT TIME ZONE $3)::date - $2::int
       ORDER BY day`,
-    [connector, days, TZ]
+    [connector, days, currentTz()]
   );
   return rows;
 }
@@ -288,8 +296,12 @@ const SESSION_SORTS = {
   duration: 's.session_duration_minutes',
   // Live > conectada sin actividad > app abierta > resto (cerrada / sin cierre).
   status: `CASE ${LIVE_STATE} WHEN 'live' THEN 3 WHEN 'idle' THEN 2 WHEN 'open' THEN 1 ELSE 0 END`,
+  // Numero, canal (estable > rc > beta > alpha) y compilacion; igual que web/js/version-order.mjs.
   version: `(SELECT array_agg(m[1]::int ORDER BY n)
-               FROM regexp_matches(s.app_version, '[0-9]+', 'g') WITH ORDINALITY AS t(m, n))`,
+               FROM regexp_matches(split_part(s.app_version, '-', 1), '[0-9]+', 'g') WITH ORDINALITY AS t(m, n))
+            || CASE WHEN s.app_version LIKE '%-alpha%' THEN 0 WHEN s.app_version LIKE '%-beta%' THEN 1
+                    WHEN s.app_version LIKE '%-rc%' THEN 2 ELSE 3 END
+            || COALESCE(substring(s.app_version from '-[a-z]+[.]([0-9]{1,6})')::int, 0)`,
 };
 
 // Por defecto una fila por usuario (su ultima sesion + cuantas lleva). Con

@@ -4,8 +4,8 @@
 
 const { query } = require('../db');
 const config = require('../config');
+const { currentTz } = require('../request-tz');
 
-const TZ = config.tzDisplay;
 const REAL_INSTALL = "machine_id NOT LIKE 'manual:%'";
 
 // Dias sin abrir la app a partir de los cuales un usuario cuenta como perdido.
@@ -56,7 +56,7 @@ const HABIT_SECTIONS = {
        )
        SELECT to_char(d.day, 'YYYY-MM-DD') AS day, COALESCE(h.hours, 0) AS hours
          FROM d LEFT JOIN h USING (day) ORDER BY d.day`,
-      [days, TZ, weekly ? 'week' : 'day']
+      [days, currentTz(), weekly ? 'week' : 'day']
     );
     return { unit: weekly ? 'week' : 'day', rows: r.rows };
   },
@@ -79,7 +79,7 @@ const HABIT_SECTIONS = {
          FROM d
          LEFT JOIN act a ON a.day > d.day - 30 AND a.day <= d.day
         GROUP BY d.day ORDER BY d.day`,
-      [days, TZ]
+      [days, currentTz()]
     );
     return r.rows;
   },
@@ -121,7 +121,7 @@ const HABIT_SECTIONS = {
          LEFT JOIN lost l USING (week)
          LEFT JOIN back b USING (week)
         ORDER BY w.week`,
-      [days, TZ, CHURN_DAYS]
+      [days, currentTz(), CHURN_DAYS]
     );
     return { days: CHURN_DAYS, rows: r.rows };
   },
@@ -146,7 +146,7 @@ const HABIT_SECTIONS = {
        SELECT EXTRACT(ISODOW FROM at)::int AS dow, EXTRACT(HOUR FROM at)::int AS hour,
               COUNT(DISTINCT machine_id)::int AS users
          FROM h GROUP BY 1, 2`,
-      [days, TZ]
+      [days, currentTz()]
     );
     return r.rows;
   },
@@ -178,7 +178,9 @@ async function activation(days) {
                               WHEN m < 60 THEN '15-60 min'
                               WHEN m < 1440 THEN '1-24 h'
                               ELSE '>1 dia' END AS bucket
-                 FROM (SELECT GREATEST(0, EXTRACT(EPOCH FROM (first_at - first_seen_at)) / 60) AS m
+                 -- GREATEST ignora NULL: sin el CASE, quien nunca conecto contaria como 0 min.
+                 FROM (SELECT CASE WHEN first_at IS NOT NULL THEN
+                                GREATEST(0, EXTRACT(EPOCH FROM (first_at - first_seen_at)) / 60) END AS m
                          FROM n) y) x
         GROUP BY ROLLUP (bucket)`,
       [days]
@@ -230,7 +232,7 @@ async function versionRollout(days) {
           AND app_version NOT IN (SELECT app_version FROM hidden_versions)
           AND started_at > NOW() - make_interval(days => $1::int)
         GROUP BY 1, 2 ORDER BY 1`,
-      [days, TZ]
+      [days, currentTz()]
     ),
     query(
       `SELECT to_char(day, 'YYYY-MM-DD') AS day, SUM(count)::int AS checks
@@ -238,7 +240,7 @@ async function versionRollout(days) {
         WHERE connector = 'updates' AND name = 'check'
           AND day > (NOW() AT TIME ZONE $2)::date - $1::int
         GROUP BY 1 ORDER BY 1`,
-      [days, TZ]
+      [days, currentTz()]
     ),
   ]);
   return { series: series.rows, checks: checks.rows };

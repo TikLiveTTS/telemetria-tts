@@ -35,11 +35,14 @@ services:
       TZ: ${TZ:-America/Guayaquil}
       TZ_DISPLAY: ${TZ_DISPLAY:-America/Guayaquil}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-*}
+      # "true" solo durante un despliegue que deba aplicar migraciones.
+      AUTO_MIGRATE: ${AUTO_MIGRATE:-false}
       AVATAR_DIR: /data/fotos
     volumes:
       - fotos:/data/fotos
     ports:
-      - "${PORT:-4000}:4000"
+      # Solo local: el trafico publico entra por el proxy (caddy), con TLS.
+      - "127.0.0.1:${PORT:-4000}:4000"
     restart: unless-stopped
 
   caddy:

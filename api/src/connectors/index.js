@@ -24,6 +24,8 @@ const list = [
   passthrough('updates'),
   passthrough('settings'),
   passthrough('auth'),
+  passthrough('feature'), // uso de alertas, metas, rankings, soundboard, winter
+  passthrough('telemetry'), // salud de la cola de la app (queue_health)
 ];
 
 const registry = new Map(list.map((c) => [c.name, c]));
