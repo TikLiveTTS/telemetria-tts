@@ -49,11 +49,13 @@ export async function renderCurrent() {
     link.classList.toggle('active', path === href || path.startsWith(href + '/'));
   }
 
-  const view = document.getElementById('view');
   destroyCharts();
   destroyMap();
   destroyInstallMap();
-  clear(view);
+  // Cada navegacion pinta en su propio contenedor: si la pagina anterior
+  // responde tarde, escribe en uno que ya no esta en el documento.
+  const view = el('div', { style: 'display:contents' });
+  clear(document.getElementById('view')).append(view);
 
   try {
     await render(view, param);
@@ -78,7 +80,7 @@ export async function refreshCurrent() {
   if (!refreshData) return renderCurrent();
 
   try {
-    await refreshData(document.getElementById('view'), param);
+    await refreshData(document.getElementById('view').firstElementChild, param);
   } catch (err) {
     if (err.message !== 'unauthorized') toast(err.message, true);
     throw err;

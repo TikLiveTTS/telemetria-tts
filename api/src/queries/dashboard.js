@@ -107,6 +107,10 @@ async function daily(days, unit = 'day') {
          $4::interval
        )::date AS day
      ),
+     -- Antes del primer dato no hay ceros: no se estaba midiendo (el grafico deja hueco).
+     first AS (
+       SELECT date_trunc($3, (MIN(started_at) AT TIME ZONE $2)::date)::date AS since FROM sessions
+     ),
      s AS (
        SELECT date_trunc($3, (started_at AT TIME ZONE $2)::date)::date AS day,
               COUNT(*)::int AS sessions,
@@ -123,10 +127,10 @@ async function daily(days, unit = 'day') {
         GROUP BY 1
      )
      SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
-            COALESCE(s.sessions, 0) AS sessions,
-            COALESCE(s.users, 0)    AS users,
-            COALESCE(n.installs, 0) AS installs
-       FROM d LEFT JOIN s USING (day) LEFT JOIN n USING (day)
+            CASE WHEN d.day >= first.since THEN COALESCE(s.sessions, 0) END AS sessions,
+            CASE WHEN d.day >= first.since THEN COALESCE(s.users, 0) END    AS users,
+            CASE WHEN d.day >= first.since THEN COALESCE(n.installs, 0) END AS installs
+       FROM d CROSS JOIN first LEFT JOIN s USING (day) LEFT JOIN n USING (day)
       ORDER BY d.day`,
     [days, TZ, unit, step]
   );
@@ -292,8 +296,12 @@ const SESSION_SORTS = {
   duration: 's.session_duration_minutes',
   // Live > conectada sin actividad > app abierta > resto (cerrada / sin cierre).
   status: `CASE ${LIVE_STATE} WHEN 'live' THEN 3 WHEN 'idle' THEN 2 WHEN 'open' THEN 1 ELSE 0 END`,
+  // Numero, canal (estable > rc > beta > alpha) y compilacion; igual que web/js/version-order.mjs.
   version: `(SELECT array_agg(m[1]::int ORDER BY n)
-               FROM regexp_matches(s.app_version, '[0-9]+', 'g') WITH ORDINALITY AS t(m, n))`,
+               FROM regexp_matches(split_part(s.app_version, '-', 1), '[0-9]+', 'g') WITH ORDINALITY AS t(m, n))
+            || CASE WHEN s.app_version LIKE '%-alpha%' THEN 0 WHEN s.app_version LIKE '%-beta%' THEN 1
+                    WHEN s.app_version LIKE '%-rc%' THEN 2 ELSE 3 END
+            || COALESCE(substring(s.app_version from '-[a-z]+[.]([0-9]{1,6})')::int, 0)`,
 };
 
 // Por defecto una fila por usuario (su ultima sesion + cuantas lleva). Con

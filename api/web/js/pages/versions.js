@@ -4,22 +4,12 @@ import { openModal, closeModal } from '../modal.js';
 import { renderCurrent } from '../router.js';
 import { doughnutChart, lineChart, updateChart, SERIES } from '../charts.js';
 import { section } from './habits.js';
-
-// Compara versiones con orden semantico: "1.10.0" es mayor que "1.9.0".
-function compareVersions(a, b) {
-  const pa = String(a).split('.').map(Number);
-  const pb = String(b).split('.').map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pb[i] || 0) - (pa[i] || 0);
-    if (d) return d;
-  }
-  return 0;
-}
+import { newestFirst } from '../version-order.mjs';
 
 // Deriva sorted/latest/onLatest/outdated de las filas crudas del endpoint.
 // Compartido entre el render inicial y el refresh para no duplicar la logica.
 function computeVersions(rows) {
-  const sorted = [...rows].sort((a, b) => compareVersions(a.app_version, b.app_version));
+  const sorted = [...rows].sort((a, b) => newestFirst(a.app_version, b.app_version));
   const latest = sorted[0];
   const onLatest = latest ? rows.find((r) => r.app_version === latest.app_version) : null;
   const outdated = rows.reduce((acc, r) => acc + (r.app_version === latest?.app_version ? 0 : r.users), 0);
@@ -141,7 +131,7 @@ const ROLLOUT_TARGET = 80;
 
 function renderRollout(view, { series, checks }) {
   const days = [...new Set(series.map((r) => r.day))].sort();
-  const versions = [...new Set(series.map((r) => r.app_version))].sort(compareVersions);
+  const versions = [...new Set(series.map((r) => r.app_version))].sort(newestFirst);
   const top = versions.slice(0, ROLLOUT_TOP);
   const key = (v) => (top.includes(v) ? `v${v}` : 'Anteriores');
   const keys = [...top.map((v) => `v${v}`), ...(versions.length > ROLLOUT_TOP ? ['Anteriores'] : [])];
