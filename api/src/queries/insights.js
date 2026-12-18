@@ -178,7 +178,9 @@ async function activation(days) {
                               WHEN m < 60 THEN '15-60 min'
                               WHEN m < 1440 THEN '1-24 h'
                               ELSE '>1 dia' END AS bucket
-                 FROM (SELECT GREATEST(0, EXTRACT(EPOCH FROM (first_at - first_seen_at)) / 60) AS m
+                 -- GREATEST ignora NULL: sin el CASE, quien nunca conecto contaria como 0 min.
+                 FROM (SELECT CASE WHEN first_at IS NOT NULL THEN
+                                GREATEST(0, EXTRACT(EPOCH FROM (first_at - first_seen_at)) / 60) END AS m
                          FROM n) y) x
         GROUP BY ROLLUP (bucket)`,
       [days]
