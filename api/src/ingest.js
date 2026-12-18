@@ -5,6 +5,7 @@ const { pool } = require('./db');
 const { geoFromIp, clientIp, normalizeIp, nullGeo } = require('./geo');
 const connectors = require('./connectors');
 const { parseBatch, ID_RE } = require('./middleware/validate');
+const { registerIngestSecret } = require('./ingest-credential');
 
 // ponytail: se reinicia al reiniciar la API; persistirla cuando haga falta historial entre reinicios.
 const ingestFailures = { batches: 0, events: 0 };
@@ -15,6 +16,7 @@ const ingestFailures = { batches: 0, events: 0 };
 //  auth_rejected_stale_ts     firmado con ts fuera de ventana (401)
 //  auth_rejected_replayed_nonce firma valida con nonce ya usado (401)
 //  auth_rejected_bad_token    sin firma valida y sin token valido (401)
+//  register_mismatch          /register con un secreto distinto al guardado (409)
 const authCounters = {
   legacy_ingest_batches: 0,
   auth_fallback_no_secret: 0,
@@ -22,6 +24,7 @@ const authCounters = {
   auth_rejected_stale_ts: 0,
   auth_rejected_replayed_nonce: 0,
   auth_rejected_bad_token: 0,
+  register_mismatch: 0,
 };
 
 class SessionOwnershipError extends Error {}
@@ -258,7 +261,8 @@ async function ingestHandler(req, res) {
 }
 
 // POST /api/ingest/register — alta del secreto HMAC de una instalacion. Lo
-// genera el cliente; una vez fijado no se reemplaza ni se revela (409).
+// genera el cliente. 200 si queda registrado o ya era ese mismo secreto
+// (status lo distingue); 409 con status 'mismatch' si el servidor tiene otro.
 async function registerHandler(req, res, next) {
   const { machine_id: machineId, secret } = req.body || {};
   if (typeof machineId !== 'string' || !ID_RE.test(machineId)) {
@@ -268,28 +272,18 @@ async function registerHandler(req, res, next) {
     return res.status(400).json({ error: 'secret invalido' });
   }
 
-  let registered;
+  let status;
   try {
-    registered = await storeIngestSecret(machineId, secret);
+    status = await registerIngestSecret(machineId, secret, newUserId());
   } catch (err) {
     return next(err);
   }
-  if (!registered) return res.status(409).json({ error: 'machine_id ya registrado' });
-  res.json({ ok: true });
-}
-
-// Solo fija el secreto si la instalacion aun no tiene uno.
-async function storeIngestSecret(machineId, secret) {
-  const { rowCount } = await pool.query(
-    `INSERT INTO installs (machine_id, user_id, ingest_secret, ingest_secret_registered_at)
-     VALUES ($1, $2, $3, NOW())
-     ON CONFLICT (machine_id) DO UPDATE SET
-       ingest_secret = EXCLUDED.ingest_secret,
-       ingest_secret_registered_at = EXCLUDED.ingest_secret_registered_at
-     WHERE installs.ingest_secret IS NULL`,
-    [machineId, newUserId(), secret]
-  );
-  return rowCount > 0;
+  if (status === 'mismatch') {
+    recordAuthEvent('register_mismatch');
+    console.warn('[ingest] register_mismatch', { machine_id: machineId });
+    return res.status(409).json({ error: 'machine_id ya registrado', status });
+  }
+  res.json({ ok: true, status });
 }
 
 // POST /api/ping — contrato v1 antiguo, traducido al conector `app`.

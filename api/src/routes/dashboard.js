@@ -10,6 +10,8 @@ const { ingestStatus } = require('../ingest');
 const blockedWords = require('../queries/blocked-words');
 const insights = require('../queries/insights');
 const { memo } = require('../memo');
+const { ID_RE } = require('../middleware/validate');
+const { resetIngestSecret } = require('../ingest-credential');
 
 const router = express.Router();
 
@@ -113,6 +115,22 @@ router.get('/installs/:machineId', async (req, res) => {
     const profile = await q.installProfile(req.params.machineId);
     if (!profile) return res.status(404).json({ error: 'Instalacion no encontrada' });
     res.json(profile);
+  } catch (err) {
+    console.error('[dashboard]', err.message);
+    res.status(500).json({ error: 'Error interno' });
+  }
+});
+
+// Recuperacion administrativa de una credencial desincronizada: borra el secreto
+// de esa instalacion para que la app vuelva a registrar el suyo. Solo con sesion
+// del panel; no hay forma de hacerlo con el token compartido.
+router.post('/installs/:machineId/reset-ingest-secret', async (req, res) => {
+  const { machineId } = req.params;
+  if (!ID_RE.test(machineId)) return res.status(400).json({ error: 'machine_id invalido' });
+  try {
+    if (!(await resetIngestSecret(machineId))) return res.status(404).json({ error: 'sin secreto registrado' });
+    console.warn('[ingest] ingest_secret_reset', { machine_id: machineId });
+    res.json({ ok: true });
   } catch (err) {
     console.error('[dashboard]', err.message);
     res.status(500).json({ error: 'Error interno' });
