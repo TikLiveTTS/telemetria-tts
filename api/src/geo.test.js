@@ -19,18 +19,18 @@ test('trunca IPv4 a /24 e IPv6 a /48, también comprimida', () => {
   assert.equal(truncateIp('no-es-ip'), null);
 });
 
-test('al proveedor va por HTTPS solo la red, y las coordenadas vuelven redondeadas', async (t) => {
+test('al proveedor va solo la red, y las coordenadas vuelven redondeadas', async (t) => {
   const real = global.fetch;
   t.after(() => { global.fetch = real; });
   const urls = [];
   global.fetch = async (url) => {
     urls.push(url);
-    return { status: 200, json: async () => ({ success: true, country: 'Ecuador', country_code: 'EC', city: 'Guayaquil', latitude: -2.19616, longitude: -79.88621 }) };
+    return { status: 200, json: async () => ({ status: 'success', country: 'Ecuador', countryCode: 'EC', city: 'Guayaquil', lat: -2.19616, lon: -79.88621 }) };
   };
   const geo = await geoFromIp('198.51.100.23');
   await geoFromIp('198.51.100.99');
   assert.equal(urls.length, 1, 'misma red, una sola consulta');
-  assert.match(urls[0], /^https:\/\/ipwho\.is\/198\.51\.100\.0\?/);
+  assert.match(urls[0], /^http:\/\/ip-api\.com\/json\/198\.51\.100\.0\?/);
   assert.deepEqual([geo.lat, geo.lon], [-2.2, -79.9]);
   assert.equal((await geoFromIp('192.168.1.5')).country, null);
 });

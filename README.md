@@ -177,7 +177,7 @@ docker compose exec api node tools/seed.js --clean
 
 ## Privacidad
 
-La IP no se guarda. Para estimar pais y ciudad se envia a `ipwho.is`, por HTTPS,
+La IP no se guarda. Para estimar pais y ciudad se envia a `ip-api.com`
 solo la red de origen (/24 en IPv4, /48 en IPv6); las coordenadas se redondean
 (unos 11 km). Los registros anteriores a este cambio no se han modificado.
 

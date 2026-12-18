@@ -2,15 +2,15 @@
 
 // IP -> pais, ciudad y coordenadas aproximadas. La IP completa no sale de este
 // proceso ni se guarda: al proveedor solo se le envia la red (/24 en IPv4, /48
-// en IPv6) y siempre por HTTPS.
-// ponytail: ipwho.is gratuito admite 1000 consultas al dia; una base local
-// (DB-IP Lite) quitaria el limite y el envio a terceros.
+// en IPv6).
+// ponytail: ip-api.com gratuito va sin HTTPS, es solo de uso no comercial y
+// admite 45 consultas por minuto; una base local (DB-IP Lite) lo quitaria.
 
 const net = require('node:net');
 const config = require('./config');
 
 const CACHE_MAX = 50000;
-const PAUSE_AFTER_LIMIT_MS = 60 * 60 * 1000;
+const PAUSE_AFTER_LIMIT_MS = 60 * 1000;
 const cache = new Map();
 let pausedUntil = 0;
 
@@ -62,22 +62,22 @@ async function geoFromIp(ip) {
 
   try {
     const res = await fetch(
-      `https://ipwho.is/${encodeURIComponent(network)}?fields=success,country,country_code,city,latitude,longitude`,
+      `http://ip-api.com/json/${encodeURIComponent(network)}?fields=status,country,countryCode,city,lat,lon`,
       { signal: AbortSignal.timeout(4000) }
     );
     if (res.status === 429) {
       pausedUntil = Date.now() + PAUSE_AFTER_LIMIT_MS;
-      console.warn('[geo] limite del proveedor alcanzado; sin geolocalizacion durante 1 h');
+      console.warn('[geo] limite del proveedor alcanzado; sin geolocalizacion durante 1 min');
       return nullGeo();
     }
     const data = await res.json();
-    const geo = data && data.success
+    const geo = data && data.status === 'success'
       ? {
           country: data.country || null,
-          country_code: data.country_code || null,
+          country_code: data.countryCode || null,
           city: data.city || null,
-          lat: coarse(data.latitude),
-          lon: coarse(data.longitude),
+          lat: coarse(data.lat),
+          lon: coarse(data.lon),
         }
       : nullGeo();
 
