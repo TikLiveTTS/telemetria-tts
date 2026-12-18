@@ -11,6 +11,8 @@ const blockedWords = require('../queries/blocked-words');
 const insights = require('../queries/insights');
 const { memo } = require('../memo');
 const { ID_RE } = require('../middleware/validate');
+const { requireSameOrigin } = require('../middleware/requireSameOrigin');
+const { clientIp, normalizeIp } = require('../geo');
 const { resetIngestSecret } = require('../ingest-credential');
 
 const router = express.Router();
@@ -121,15 +123,31 @@ router.get('/installs/:machineId', async (req, res) => {
   }
 });
 
+// Registro de auditoria en stdout (una linea JSON). Nunca incluye secretos: el
+// reset no los lee ni los devuelve.
+function auditReset(req, machineId, result) {
+  console.warn('[audit]', JSON.stringify({
+    event: 'ingest_secret_reset',
+    at: new Date().toISOString(),
+    actor: req.session && req.session.u,
+    ip: normalizeIp(clientIp(req)),
+    machine_id: machineId,
+    result,
+  }));
+}
+
 // Recuperacion administrativa de una credencial desincronizada: borra el secreto
 // de esa instalacion para que la app vuelva a registrar el suyo. Solo con sesion
-// del panel; no hay forma de hacerlo con el token compartido.
-router.post('/installs/:machineId/reset-ingest-secret', async (req, res) => {
+// del panel y desde el propio panel; no hay forma de hacerlo con el token compartido.
+router.post('/installs/:machineId/reset-ingest-secret', requireSameOrigin, async (req, res) => {
   const { machineId } = req.params;
   if (!ID_RE.test(machineId)) return res.status(400).json({ error: 'machine_id invalido' });
   try {
-    if (!(await resetIngestSecret(machineId))) return res.status(404).json({ error: 'sin secreto registrado' });
-    console.warn('[ingest] ingest_secret_reset', { machine_id: machineId });
+    if (!(await resetIngestSecret(machineId))) {
+      auditReset(req, machineId, 'sin_secreto');
+      return res.status(404).json({ error: 'sin secreto registrado' });
+    }
+    auditReset(req, machineId, 'reset');
     res.json({ ok: true });
   } catch (err) {
     console.error('[dashboard]', err.message);

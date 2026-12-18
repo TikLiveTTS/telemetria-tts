@@ -113,8 +113,24 @@ if (!process.env.TEST_DATABASE_URL) {
       assert.equal(await secretOf('cred_http'), A);
 
       const cookie = (await fetch(`${base}/test-login`, { method: 'POST' })).headers.get('set-cookie').split(';')[0];
-      assert.equal((await reset({ cookie })).status, 200);
-      assert.equal((await reset({ cookie })).status, 404, 'segundo reset: ya sin secreto');
+      assert.equal((await reset({ cookie, Origin: 'https://evil.example.net' })).status, 403, 'otro origen aunque lleve la cookie');
+      assert.equal((await reset({ cookie, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+      assert.equal(await secretOf('cred_http'), A, 'el CSRF no resetea');
+
+      const lines = [];
+      const warn = console.warn;
+      console.warn = (...args) => { lines.push(args.join(' ')); };
+      let first;
+      try { first = await reset({ cookie }); await reset({ cookie }); } finally { console.warn = warn; }
+      assert.equal(first.status, 200);
+      const audit = lines.filter((l) => l.startsWith('[audit]')).map((l) => JSON.parse(l.slice(8)));
+      assert.deepEqual(audit.map((a) => [a.event, a.result, a.machine_id, a.actor]), [
+        ['ingest_secret_reset', 'reset', 'cred_http', 'admin'],
+        ['ingest_secret_reset', 'sin_secreto', 'cred_http', 'admin'],
+      ]);
+      assert.ok(audit[0].at && 'ip' in audit[0]);
+      assert.ok(!lines.join('\n').includes(A) && !lines.join('\n').includes(B), 'el log no contiene secretos');
+
       assert.equal((await register(B)).status, 200, 'tras el reset la instalacion registra su secreto');
       assert.equal(await secretOf('cred_http'), B);
     } finally {
