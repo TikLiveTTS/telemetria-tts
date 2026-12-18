@@ -38,10 +38,13 @@ if (!process.env.TEST_DATABASE_URL) {
     await add('m3', 'platforms', 'connected', 1, { platform: 'tiktok' });
     await add('m4', 'tts', 'spoken', 10);
     await add('m5', 'tts', 'spoken', 0);
-    await add('m1', 'tts', 'window', 1, { latency_hist: [0, 0, 9, 1, 'x', 0, 0, 0], queue_depth_max: 12 });
+    await add('m1', 'tts', 'window', 1, { latency_hist: [0, 0, 9, 1, 'x', 0, 0, 0], queue_depth_max: 12, failed: { timeout: 2, bogus: 9 } });
     await add('m3', 'platforms', 'attempt', 1, { platform: 'kick', attempt_id: 'a1' });
     await add('m3', 'updates', 'available', 1, { attempt_id: 'u1' });
     await add('m3', 'updates', 'available', 2, { attempt_id: 'u1' });
+    for (const name of ['download_started', 'first_run_ok']) {
+      await add('m3', 'updates', name, 1, { attempt_id: 'u2', to_version: '1.14.0', channel: 'beta' });
+    }
     await runRollup(30);
   });
   test.after(async () => { await reset(); await pool.end(); });
@@ -60,6 +63,7 @@ if (!process.env.TEST_DATABASE_URL) {
     assert.equal(data.saturation_pct, 4.7);
     assert.deepEqual(data.latency_ms, { p50: 500, p95: 1000, p99: 1000 });
     assert.equal(data.queue_depth_max, 12);
+    assert.deepEqual(data.failures, [{ cause: 'timeout', total: 2, installs: 1 }]);
   });
 
   test('sin intentos no hay tasa de éxito; las actualizaciones cuentan intentos únicos', async () => {
@@ -69,6 +73,7 @@ if (!process.env.TEST_DATABASE_URL) {
     const { stages } = await product.updates(7);
     const available = stages.find((s) => s.name === 'available');
     assert.deepEqual([available.events, available.attempts], [2, 1]);
+    assert.deepEqual((await product.updates(7)).targets, [{ to_version: '1.14.0', channel: 'beta', started: 1, succeeded: 1, failed: 0 }]);
   });
 
   test('la zona de la petición solo se acepta si existe', async () => {

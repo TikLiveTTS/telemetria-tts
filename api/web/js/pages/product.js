@@ -37,7 +37,7 @@ function adoptionCard({ active, prev_active: prevActive, prev_complete: comparab
     el('div', { class: 'kpi-sub', text: `Multistream: ${num(multistream.users)} instalaciones en ${num(multistream.sessions)} sesiones con 2 o más plataformas.` }));
 }
 
-function ttsCard({ metrics, versions, saturation_pct: saturation, latency_ms: latency, queue_depth_max: depth }) {
+function ttsCard({ metrics, versions, failures, saturation_pct: saturation, latency_ms: latency, queue_depth_max: depth }) {
   const latencyText = latency
     ? ['p50', 'p95', 'p99'].map((p) => `${p.toUpperCase()} ${latency[p] === null ? '> 8000' : `≤ ${latency[p]}`} ms`).join(' · ')
     : NOT_INSTRUMENTED;
@@ -50,7 +50,10 @@ function ttsCard({ metrics, versions, saturation_pct: saturation, latency_ms: la
     table('Contadores de TTS', ['Evento', 'Total', 'Instalaciones'],
       metrics.map((m) => [m.name, num(m.total), num(m.installs)])),
     table('TTS por versión', ['Versión', 'Instalaciones', 'Entregados', 'Desbordes', 'Errores'],
-      versions.map((v) => [v.app_version || '—', num(v.installs), num(v.spoken), num(v.overflow), num(v.errors)])));
+      versions.map((v) => [v.app_version || '—', num(v.installs), num(v.spoken), num(v.overflow), num(v.errors)])),
+    failures.length
+      ? table('Fallos de síntesis', ['Causa', 'Veces', 'Instalaciones'], failures.map((f) => [f.cause, num(f.total), num(f.installs)]))
+      : null);
 }
 
 const platformsCard = ({ rows, causes }) => card('Conexiones a plataformas',
@@ -63,10 +66,14 @@ const platformsCard = ({ rows, causes }) => card('Conexiones a plataformas',
     ? table('Causas de fallo', ['Causa', 'Plataforma', 'Veces'], causes.map((c) => [c.cause || '—', PLATFORM_LABELS[c.platform], num(c.events)]))
     : null);
 
-const updatesCard = ({ stages, causes }) => card('Embudo de actualizaciones',
+const updatesCard = ({ stages, causes, targets }) => card('Embudo de actualizaciones',
   'La columna fiable es "Intentos" (únicos por attempt_id); los eventos se repiten en cada arranque.',
   table('Actualizaciones', ['Etapa', 'Intentos', 'Instalaciones', 'Eventos'],
     stages.map((s) => [s.name, num(s.attempts), num(s.installs), num(s.events)])),
+  targets.length
+    ? table('Por versión de destino', ['Versión', 'Canal', 'Descargas iniciadas', 'Con éxito', 'Fallidos', 'Éxito'],
+      targets.map((t) => [t.to_version, t.channel || '—', num(t.started), num(t.succeeded), num(t.failed), percent(t.succeeded, t.started)]))
+    : null,
   causes.length ? table('Causas de error', ['Causa', 'Veces'], causes.map((c) => [c.cause, num(c.events)])) : null);
 
 export async function productPage(view) {

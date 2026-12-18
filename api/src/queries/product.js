@@ -99,7 +99,7 @@ function bucketPercentile(sizes, limits, p) {
 async function tts(days) {
   const params = [days, config.tzDisplay];
   const window = `day >= ${TODAY} - $1::int AND day < ${TODAY} AND connector = 'tts'`;
-  const [{ rows: metrics }, { rows: versions }, { rows: latency }, { rows: [queue] }] = await Promise.all([
+  const [{ rows: metrics }, { rows: versions }, { rows: latency }, { rows: [queue] }, { rows: failures }] = await Promise.all([
     query(`SELECT name, SUM(uses)::float AS total, COUNT(DISTINCT machine_id)::int AS installs
              FROM usage_daily WHERE ${window} AND name <> 'window' GROUP BY 1 ORDER BY 2 DESC`, params),
     query(`SELECT app_version, COUNT(DISTINCT machine_id)::int AS installs,
@@ -116,6 +116,12 @@ async function tts(days) {
     query(`SELECT MAX(CASE WHEN jsonb_typeof(props->'queue_depth_max') = 'number'
                            THEN (props->>'queue_depth_max')::numeric END)::float AS depth
              FROM events WHERE connector = 'tts' AND name = 'window' AND ${RAW_WINDOW}`, params),
+    query(`SELECT f.cause, SUM((f.n #>> '{}')::numeric)::float AS total, COUNT(DISTINCT machine_id)::int AS installs
+             FROM events, jsonb_each(CASE WHEN jsonb_typeof(props->'failed') = 'object'
+                    THEN props->'failed' ELSE '{}'::jsonb END) AS f(cause, n)
+            WHERE connector = 'tts' AND name = 'window' AND ${RAW_WINDOW}
+              AND f.cause IN ('timeout', 'network', 'http', 'other') AND jsonb_typeof(f.n) = 'number'
+            GROUP BY 1 ORDER BY 2 DESC`, params),
   ]);
 
   const total = (name) => metrics.find((m) => m.name === name)?.total || 0;
@@ -129,6 +135,7 @@ async function tts(days) {
       ? Object.fromEntries([50, 95, 99].map((p) => [`p${p}`, bucketPercentile(sizes, TTS_LATENCY_MS, p / 100)]))
       : null,
     queue_depth_max: queue.depth,
+    failures,
   };
 }
 
@@ -171,16 +178,25 @@ async function platforms(days) {
 
 async function updates(days) {
   const params = [days, config.tzDisplay];
-  const [{ rows }, { rows: causes }] = await Promise.all([
+  const [{ rows }, { rows: causes }, { rows: targets }] = await Promise.all([
     query(`SELECT name, COUNT(*)::int AS events, COUNT(DISTINCT machine_id)::int AS installs,
                   COUNT(DISTINCT props->>'attempt_id')::int AS attempts
              FROM events WHERE connector = 'updates' AND ${RAW_WINDOW} GROUP BY 1`, params),
     query(`SELECT LEFT(COALESCE(props->>'cause', 'sin clasificar'), 40) AS cause, COUNT(*)::int AS events
              FROM events WHERE connector = 'updates' AND name IN ('failed', 'error') AND ${RAW_WINDOW}
             GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, params),
+    // Exito = intentos que llegan a first_run_ok sobre los que empezaron a descargar.
+    query(`SELECT LEFT(props->>'to_version', 32) AS to_version, LEFT(props->>'channel', 10) AS channel,
+                  COUNT(DISTINCT props->>'attempt_id') FILTER (WHERE name = 'download_started')::int AS started,
+                  COUNT(DISTINCT props->>'attempt_id') FILTER (WHERE name = 'first_run_ok')::int AS succeeded,
+                  COUNT(DISTINCT props->>'attempt_id') FILTER (WHERE name = 'failed')::int AS failed
+             FROM events
+            WHERE connector = 'updates' AND props ? 'attempt_id' AND props ? 'to_version' AND ${RAW_WINDOW}
+            GROUP BY 1, 2 ORDER BY started DESC LIMIT 15`, params),
   ]);
   return {
     causes,
+    targets,
     stages: UPDATE_STAGES.map((name) => rows.find((r) => r.name === name) || { name, events: 0, installs: 0, attempts: 0 }),
   };
 }
