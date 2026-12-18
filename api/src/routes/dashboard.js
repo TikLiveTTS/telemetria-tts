@@ -10,8 +10,14 @@ const { ingestStatus } = require('../ingest');
 const blockedWords = require('../queries/blocked-words');
 const insights = require('../queries/insights');
 const { memo } = require('../memo');
+const { ID_RE } = require('../middleware/validate');
+const { requireSameOrigin } = require('../middleware/requireSameOrigin');
+const { clientIp, normalizeIp } = require('../geo');
+const { issueRecoveryGrant, listRecoveryGrants, cancelRecoveryGrant } = require('../ingest-credential');
 
 const router = express.Router();
+// Ninguna escritura del panel se acepta desde otro origen (SameSite=Lax no cubre subdominios).
+router.use(requireSameOrigin);
 
 // `days` viene del selector de periodo de la cabecera. Se acota para que
 // nadie pueda pedir una ventana absurda y tumbar la DB.
@@ -118,6 +124,42 @@ router.get('/installs/:machineId', async (req, res) => {
     res.status(500).json({ error: 'Error interno' });
   }
 });
+
+// Registro de auditoria en stdout (una linea JSON). Nunca incluye el codigo.
+function audit(req, event, machineId, result) {
+  console.warn('[audit]', JSON.stringify({
+    event,
+    at: new Date().toISOString(),
+    actor: req.session && req.session.u,
+    ip: normalizeIp(clientIp(req)),
+    machine_id: machineId,
+    result,
+  }));
+}
+
+// Recuperacion de una credencial desincronizada: emite o anula el codigo de un
+// solo uso. Solo con sesion del panel y desde el propio panel.
+function recoveryGrantRoute(event, action) {
+  return async (req, res) => {
+    const { machineId } = req.params;
+    if (!ID_RE.test(machineId)) return res.status(400).json({ error: 'machine_id invalido' });
+    try {
+      const outcome = await action(machineId);
+      audit(req, event, machineId, outcome ? 'ok' : 'no_encontrado');
+      if (!outcome) return res.status(404).json({ error: 'no encontrado' });
+      res.json(outcome === true ? { ok: true } : { ok: true, ...outcome });
+    } catch (err) {
+      console.error('[dashboard]', err.message);
+      res.status(500).json({ error: 'Error interno' });
+    }
+  };
+}
+
+router.get('/recovery-grants', wrap(() => listRecoveryGrants()));
+router.post('/installs/:machineId/recovery-grant',
+  recoveryGrantRoute('recovery_grant_issued', issueRecoveryGrant));
+router.delete('/installs/:machineId/recovery-grant',
+  recoveryGrantRoute('recovery_grant_cancelled', cancelRecoveryGrant));
 
 router.get('/sessions/:id/events', wrap((req) => q.sessionEvents(req.params.id)));
 

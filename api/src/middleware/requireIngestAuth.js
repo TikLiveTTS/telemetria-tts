@@ -2,8 +2,8 @@
 
 const crypto = require('crypto');
 const { pool } = require('../db');
-const { requireIngestToken } = require('./requireIngestToken');
-const { recordLegacyIngest } = require('../ingest');
+const { requireIngestToken, hasValidIngestToken } = require('./requireIngestToken');
+const { recordLegacyIngest, recordAuthEvent } = require('../ingest');
 
 const SIGNATURE_WINDOW_MS = 5 * 60 * 1000;
 
@@ -47,6 +47,11 @@ function isFresh(ts) {
   return Number.isFinite(sentAt) && Math.abs(Date.now() - sentAt) <= SIGNATURE_WINDOW_MS;
 }
 
+function nonceSeen(machineId, nonce) {
+  const nonces = recentNonces.get(machineId);
+  return Boolean(nonces && nonces.has(nonce));
+}
+
 function consumeNonce(machineId, nonce) {
   const nonces = recentNonces.get(machineId) || new Map();
   if (nonces.has(nonce)) return false;
@@ -69,15 +74,36 @@ function sign(secret, { machineId, sessionId, ts, nonce }) {
     .digest('hex');
 }
 
+// Devuelve por que se acepta o se rechaza una peticion firmada:
+//  'ok' | 'stale_ts' | 'no_secret' | 'bad_signature' | 'replayed_nonce'.
+// El nonce solo se consume con firma valida (un fallback no lo gasta), pero uno
+// ya consumido se rechaza antes de mirar la firma: no se puede rescatar por token.
 async function verifySignedRequest(signed) {
-  if (!isFresh(signed.ts)) return false;
+  if (!isFresh(signed.ts)) return 'stale_ts';
+  if (nonceSeen(signed.machineId, signed.nonce)) return 'replayed_nonce';
   const secret = await findIngestSecret(signed.machineId);
-  if (!secret || !hexEqual(sign(secret, signed), signed.signature)) return false;
-  return consumeNonce(signed.machineId, signed.nonce);
+  if (!secret) return 'no_secret';
+  if (!hexEqual(sign(secret, signed), signed.signature)) return 'bad_signature';
+  return consumeNonce(signed.machineId, signed.nonce) ? 'ok' : 'replayed_nonce';
+}
+
+// Motivos que caen al token compartido: el servidor no puede comprobar la firma
+// (secreto ausente o desincronizado), no es que la peticion sea sospechosa.
+const FALLBACK_REASONS = {
+  no_secret: 'auth_fallback_no_secret',
+  bad_signature: 'auth_fallback_bad_signature',
+};
+const REJECT_REASONS = { stale_ts: 'auth_rejected_stale_ts', replayed_nonce: 'auth_rejected_replayed_nonce' };
+
+function unauthorized(res, metric) {
+  recordAuthEvent(metric);
+  return res.status(401).json({ error: 'Unauthorized' });
 }
 
 // Firma HMAC por instalacion; sin cabeceras de firma completas cae al token
-// compartido (clientes viejos o a medio actualizar).
+// compartido (clientes viejos o a medio actualizar). Con firma, el secreto
+// ausente o la firma distinta tambien caen al token; ts caducado y nonce
+// repetido se rechazan siempre.
 async function requireIngestAuth(req, res, next) {
   const signed = readSignedRequest(req);
   if (!signed) {
@@ -86,11 +112,16 @@ async function requireIngestAuth(req, res, next) {
       next();
     });
   }
+  let reason;
   try {
-    if (!(await verifySignedRequest(signed))) return res.status(401).json({ error: 'Unauthorized' });
+    reason = await verifySignedRequest(signed);
   } catch (err) {
     return next(err);
   }
+  if (reason === 'ok') return next();
+  if (REJECT_REASONS[reason]) return unauthorized(res, REJECT_REASONS[reason]);
+  if (!hasValidIngestToken(req)) return unauthorized(res, 'auth_rejected_bad_token');
+  recordAuthEvent(FALLBACK_REASONS[reason]);
   next();
 }
 

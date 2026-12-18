@@ -1,15 +1,36 @@
 'use strict';
 
 const crypto = require('crypto');
+const { setTimeout: delay } = require('timers/promises');
 const { pool } = require('./db');
 const { geoFromIp, clientIp, normalizeIp, nullGeo } = require('./geo');
 const connectors = require('./connectors');
 const { parseBatch, ID_RE } = require('./middleware/validate');
+const { registerIngestSecret, recoverIngestSecret } = require('./ingest-credential');
 
 // ponytail: se reinicia al reiniciar la API; persistirla cuando haga falta historial entre reinicios.
 const ingestFailures = { batches: 0, events: 0 };
-// ponytail: idem, cuenta batches aceptados con el token compartido (clientes sin firma HMAC).
-let legacyIngestCount = 0;
+// ponytail: idem. Contadores de autenticacion de ingesta, por causa:
+//  legacy_ingest_batches      aceptado con token, sin cabeceras de firma (cliente viejo)
+//  auth_fallback_no_secret    firmado, el servidor no tiene secreto de ese machine_id -> token
+//  auth_fallback_bad_signature firmado, la firma no coincide con el secreto guardado -> token
+//  auth_rejected_stale_ts     firmado con ts fuera de ventana (401)
+//  auth_rejected_replayed_nonce firma valida con nonce ya usado (401)
+//  auth_rejected_bad_token    sin firma valida y sin token valido (401)
+//  register_mismatch          /register con un secreto distinto al guardado (409)
+const authCounters = {
+  legacy_ingest_batches: 0,
+  auth_fallback_no_secret: 0,
+  auth_fallback_bad_signature: 0,
+  auth_rejected_stale_ts: 0,
+  auth_rejected_replayed_nonce: 0,
+  auth_rejected_bad_token: 0,
+  register_mismatch: 0,
+  recover_ok: 0,
+  recover_rejected: 0,
+};
+
+const GEO_WAIT_MS = 500;
 
 class SessionOwnershipError extends Error {}
 
@@ -27,12 +48,16 @@ function ingestStatus() {
   return {
     ingest_failed_batches: ingestFailures.batches,
     ingest_failed_events: ingestFailures.events,
-    legacy_ingest_batches: legacyIngestCount,
+    ...authCounters,
   };
 }
 
+function recordAuthEvent(name) {
+  if (name in authCounters) authCounters[name] += 1;
+}
+
 function recordLegacyIngest() {
-  legacyIngestCount += 1;
+  recordAuthEvent('legacy_ingest_batches');
 }
 
 // Identificador corto y estable que se muestra en el panel. Se genera una
@@ -145,6 +170,41 @@ async function fillSessionGeo(client, sessionId, geo) {
   );
 }
 
+// app.live solo refresca la sesion: no se guarda.
+const isStored = (event) => !(event.connector === 'app' && event.name === 'live');
+
+// Devuelve el id de la fila, o null si ese event_id ya se habia procesado.
+async function insertEvent(client, payload, event) {
+  const { rows } = await client.query(
+    `INSERT INTO events (session_id, machine_id, connector, name, props, app_version, ts, event_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (machine_id, event_id) WHERE event_id IS NOT NULL DO NOTHING
+     RETURNING id`,
+    [
+      payload.session_id, payload.machine_id, event.connector, event.name,
+      JSON.stringify(event.props), payload.app_version, event.ts, event.event_id,
+    ]
+  );
+  return rows.length ? rows[0].id : null;
+}
+
+// La fila se inserta antes de los efectos: si el event_id ya estaba, el
+// conector no vuelve a sumar minutos ni sesiones.
+async function applyEvent(ctx, payload, event) {
+  const connector = connectors.get(event.connector);
+  if (!connector) return; // conector desconocido: se descarta en silencio
+
+  let rowId;
+  if (isStored(event)) {
+    rowId = await insertEvent(ctx.client, payload, event);
+    if (rowId === null) return;
+  }
+  const handled = await connector.handle(ctx, event);
+  if (handled === false && rowId !== undefined) {
+    await ctx.client.query('DELETE FROM events WHERE id = $1', [rowId]);
+  }
+}
+
 // Procesa un batch ya validado. Todo ocurre dentro de una transaccion: o entra
 // el batch entero, o no entra nada.
 async function processBatch(payload, geo, ip) {
@@ -168,23 +228,7 @@ async function processBatch(payload, geo, ip) {
       ip,
     };
 
-    for (const event of payload.events) {
-      const connector = connectors.get(event.connector);
-      if (!connector) continue; // conector desconocido: se descarta en silencio
-
-      const handled = await connector.handle(ctx, event);
-      if (handled === false) continue;
-      if (event.connector === 'app' && event.name === 'live') continue;
-
-      await client.query(
-        `INSERT INTO events (session_id, machine_id, connector, name, props, app_version, ts)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [
-          payload.session_id, payload.machine_id, event.connector, event.name,
-          JSON.stringify(event.props), payload.app_version, event.ts,
-        ]
-      );
-    }
+    for (const event of payload.events) await applyEvent(ctx, payload, event);
 
     await client.query('COMMIT');
   } catch (err) {
@@ -198,9 +242,22 @@ async function processBatch(payload, geo, ip) {
     } else {
       recordIngestFailure(payload, err);
     }
+    throw err;
   } finally {
     if (client) client.release();
   }
+}
+
+const RETRY_AFTER_SECONDS = 30;
+
+// Codigo HTTP que le dice a la app que hacer con el batch: 4xx descartarlo
+// (reintentarlo no lo arregla), 503 conservarlo.
+function failureResponse(res, err) {
+  if (err instanceof SessionOwnershipError) return res.status(409).json({ error: 'session_id en uso', code: 'session_owned_by_other_machine' });
+  // Clase 22 de PostgreSQL: dato imposible de guardar (p. ej. un \u0000).
+  if (String(err.code).startsWith('22')) return res.status(400).json({ error: 'evento no almacenable' });
+  res.setHeader('Retry-After', RETRY_AFTER_SECONDS);
+  return res.status(503).json({ error: 'no disponible' });
 }
 
 // Directivas que la app lee en la respuesta. Hoy solo una: los canales que el
@@ -227,21 +284,26 @@ async function ingestHandler(req, res) {
   const payload = parsed.payload;
   const rawIp = clientIp(req);
 
-  // Se responde antes de tocar la DB: la app no debe esperar por la
-  // telemetria, y un fallo aqui jamas debe degradar su experiencia.
-  const directives = await pendingDirectives(payload.machine_id);
-  res.status(202).json({ ok: true, directives });
+  // La geolocalizacion no puede retrasar la respuesta: si tarda, este batch va
+  // sin ella; queda en cache y el siguiente la completa.
+  const geo = await Promise.race([
+    geoFromIp(rawIp).catch(() => nullGeo()),
+    delay(GEO_WAIT_MS, nullGeo(), { ref: false }),
+  ]);
 
-  let geo = nullGeo();
+  // Se responde despues del COMMIT: la app solo borra su cola cuando el dato
+  // ya esta guardado.
   try {
-    geo = await geoFromIp(rawIp);
-  } catch (_) { /* la geolocalizacion es opcional */ }
-
-  await processBatch(payload, geo, normalizeIp(rawIp));
+    await processBatch(payload, geo, normalizeIp(rawIp));
+  } catch (err) {
+    return failureResponse(res, err);
+  }
+  res.status(202).json({ ok: true, directives: await pendingDirectives(payload.machine_id) });
 }
 
 // POST /api/ingest/register — alta del secreto HMAC de una instalacion. Lo
-// genera el cliente; una vez fijado no se reemplaza ni se revela (409).
+// genera el cliente. 200 si queda registrado o ya era ese mismo secreto
+// (status lo distingue); 409 con status 'mismatch' si el servidor tiene otro.
 async function registerHandler(req, res, next) {
   const { machine_id: machineId, secret } = req.body || {};
   if (typeof machineId !== 'string' || !ID_RE.test(machineId)) {
@@ -251,28 +313,47 @@ async function registerHandler(req, res, next) {
     return res.status(400).json({ error: 'secret invalido' });
   }
 
-  let registered;
+  let status;
   try {
-    registered = await storeIngestSecret(machineId, secret);
+    status = await registerIngestSecret(machineId, secret, newUserId());
   } catch (err) {
     return next(err);
   }
-  if (!registered) return res.status(409).json({ error: 'machine_id ya registrado' });
-  res.json({ ok: true });
+  if (status === 'mismatch') {
+    recordAuthEvent('register_mismatch');
+    console.warn('[ingest] register_mismatch', { machine_id: machineId });
+    return res.status(409).json({ error: 'machine_id ya registrado', status });
+  }
+  res.json({ ok: true, status });
 }
 
-// Solo fija el secreto si la instalacion aun no tiene uno.
-async function storeIngestSecret(machineId, secret) {
-  const { rowCount } = await pool.query(
-    `INSERT INTO installs (machine_id, user_id, ingest_secret, ingest_secret_registered_at)
-     VALUES ($1, $2, $3, NOW())
-     ON CONFLICT (machine_id) DO UPDATE SET
-       ingest_secret = EXCLUDED.ingest_secret,
-       ingest_secret_registered_at = EXCLUDED.ingest_secret_registered_at
-     WHERE installs.ingest_secret IS NULL`,
-    [machineId, newUserId(), secret]
-  );
-  return rowCount > 0;
+// POST /api/ingest/recover — cambia el secreto usando un codigo de un solo uso.
+// Mismo 403 para codigo erroneo, caducado o ya usado.
+async function recoverHandler(req, res, next) {
+  const { machine_id: machineId, code, secret } = req.body || {};
+  const valid = typeof machineId === 'string' && ID_RE.test(machineId)
+    && typeof code === 'string' && /^[0-9a-f]{32}$/.test(code)
+    && typeof secret === 'string' && /^[0-9a-f]{64}$/.test(secret);
+  if (!valid) return res.status(400).json({ error: 'peticion invalida' });
+
+  let recovered;
+  try {
+    recovered = await recoverIngestSecret(machineId, code, secret);
+  } catch (err) {
+    return next(err);
+  }
+  auditRecovery(machineId, recovered);
+  if (!recovered) return res.status(403).json({ error: 'codigo no valido' });
+  res.json({ ok: true, status: 'recovered' });
+}
+
+// Deja rastro del uso del codigo, sin codigo ni secreto.
+function auditRecovery(machineId, recovered) {
+  recordAuthEvent(recovered ? 'recover_ok' : 'recover_rejected');
+  console.warn('[audit]', JSON.stringify({
+    event: 'ingest_secret_recovery', at: new Date().toISOString(),
+    machine_id: machineId, result: recovered ? 'ok' : 'rechazado',
+  }));
 }
 
 // POST /api/ping — contrato v1 antiguo, traducido al conector `app`.
@@ -308,6 +389,8 @@ module.exports = {
   ingestHandler,
   legacyPingHandler,
   registerHandler,
+  recoverHandler,
   ingestStatus,
   recordLegacyIngest,
+  recordAuthEvent,
 };

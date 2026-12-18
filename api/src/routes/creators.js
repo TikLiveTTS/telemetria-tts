@@ -6,8 +6,11 @@ const c = require('../queries/creators');
 const avatars = require('../avatars');
 const { query } = require('../db');
 const config = require('../config');
+const { requireSameOrigin } = require('../middleware/requireSameOrigin');
 
 const router = express.Router();
+// Ninguna escritura del panel se acepta desde otro origen (SameSite=Lax no cubre subdominios).
+router.use(requireSameOrigin);
 
 function wrap(fn) {
   return async (req, res) => {

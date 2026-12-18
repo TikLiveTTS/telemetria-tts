@@ -10,12 +10,14 @@ function timingSafeEqual(a, b) {
   return crypto.timingSafeEqual(ba, bb);
 }
 
-function requireIngestToken(req, res, next) {
+function hasValidIngestToken(req) {
   const token = req.get('X-Ingest-Token');
-  if (!token || !timingSafeEqual(token, config.ingestToken)) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
+  return Boolean(token) && timingSafeEqual(token, config.ingestToken);
+}
+
+function requireIngestToken(req, res, next) {
+  if (!hasValidIngestToken(req)) return res.status(401).json({ error: 'Unauthorized' });
   next();
 }
 
-module.exports = { requireIngestToken };
+module.exports = { requireIngestToken, hasValidIngestToken };

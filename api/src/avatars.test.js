@@ -22,12 +22,12 @@ test('download solo acepta imagenes de tamano razonable', async (t) => {
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
 
-  const ok = await download(`${base}/ok.png`);
+  const ok = await download(`${base}/ok.png`, fetch);
   assert.strictEqual(ok.type, 'image/png');
   assert.strictEqual(ok.buf.length, 3);
-  assert.strictEqual(await download(`${base}/page`), null);
-  assert.strictEqual(await download(`${base}/big.jpg`), null);
-  assert.strictEqual(await download(`${base}/expired`), null);
+  assert.strictEqual(await download(`${base}/page`, fetch), null);
+  assert.strictEqual(await download(`${base}/big.jpg`, fetch), null);
+  assert.strictEqual(await download(`${base}/expired`, fetch), null);
 });
 
 test('parseTiktokAvatar saca la foto del HTML del perfil y rechaza otros dominios', () => {

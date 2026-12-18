@@ -10,7 +10,7 @@ const { pool, waitForDb } = require('./db');
 const { migrate } = require('../db/migrate');
 const jobs = require('./jobs');
 
-const { ingestHandler, legacyPingHandler, registerHandler } = require('./ingest');
+const { ingestHandler, legacyPingHandler, registerHandler, recoverHandler } = require('./ingest');
 const { firstSessionHandler } = require('./first-session');
 const { makeRateLimit } = require('./middleware/rateLimit');
 const { requireAuth } = require('./middleware/requireAuth');
@@ -65,6 +65,7 @@ const ingestLimit = makeRateLimit({ max: 60, windowMs: 60 * 1000 });
 // El token compartido queda solo como credencial de arranque para registrar
 // el secreto HMAC de cada instalacion.
 app.post('/api/ingest/register', ingestLimit, requireIngestToken, registerHandler);
+app.post('/api/ingest/recover', makeRateLimit({ max: 10, windowMs: 60 * 1000 }), requireIngestToken, recoverHandler);
 app.post('/api/ingest', ingestLimit, requireIngestAuth, ingestHandler);
 app.post('/api/ping', ingestLimit, requireIngestAuth, legacyPingHandler);
 
