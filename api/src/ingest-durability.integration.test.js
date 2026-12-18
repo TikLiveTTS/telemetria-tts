@@ -67,10 +67,17 @@ if (!process.env.TEST_DATABASE_URL) {
     assert.equal(await stored('dur_legacy'), 2);
   });
 
+  test('la salud de la cola que envía la app se guarda', async () => {
+    const props = { queued: 3, oldest_age_s: 60, dropped_overflow: 1 };
+    await send('dur_health', crypto.randomUUID(), [event('queue_health', { connector: 'telemetry', props })]);
+    assert.equal(await stored('dur_health'), 1);
+  });
+
   test('códigos que indican si conservar o descartar el lote', async () => {
     const session = crypto.randomUUID();
     await send('dur_owner', session, [event('startup')]);
-    assert.equal((await send('dur_intruder', session, [event('heartbeat')])).code, 409);
+    const intruder = await send('dur_intruder', session, [event('heartbeat')]);
+    assert.deepEqual([intruder.code, intruder.body.code], [409, 'session_owned_by_other_machine']);
 
     const unstorable = await send('dur_bad', crypto.randomUUID(), [event('heartbeat', { props: { text: 'a\u0000b' } })]);
     assert.equal(unstorable.code, 400);

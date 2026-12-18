@@ -253,7 +253,7 @@ const RETRY_AFTER_SECONDS = 30;
 // Codigo HTTP que le dice a la app que hacer con el batch: 4xx descartarlo
 // (reintentarlo no lo arregla), 503 conservarlo.
 function failureResponse(res, err) {
-  if (err instanceof SessionOwnershipError) return res.status(409).json({ error: 'session_id en uso' });
+  if (err instanceof SessionOwnershipError) return res.status(409).json({ error: 'session_id en uso', code: 'session_owned_by_other_machine' });
   // Clase 22 de PostgreSQL: dato imposible de guardar (p. ej. un \u0000).
   if (String(err.code).startsWith('22')) return res.status(400).json({ error: 'evento no almacenable' });
   res.setHeader('Retry-After', RETRY_AFTER_SECONDS);
