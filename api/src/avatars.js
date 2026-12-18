@@ -1,5 +1,6 @@
 'use strict';
 
+const { safeFetch } = require('./safe-fetch');
 const fs = require('fs/promises');
 const path = require('path');
 const sharp = require('sharp');
@@ -14,8 +15,8 @@ const MAX_BYTES = 512 * 1024;
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 
 // Descarga una URL y devuelve { type, buf } solo si es una imagen razonable.
-async function download(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'follow' });
+async function download(url, request = safeFetch) {
+  const res = await request(url, { signal: AbortSignal.timeout(8000) });
   if (!res.ok) return null;
   const type = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (!EXT[type]) return null;
@@ -104,7 +105,7 @@ const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const CRAWLER_UA = 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)';
 
 async function fetchHtml(url, ua) {
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     signal: AbortSignal.timeout(15000),
     headers: { 'user-agent': ua, 'accept-language': 'es-ES,es;q=0.9,en;q=0.8' },
   });
@@ -275,7 +276,7 @@ async function channelGone(c) {
     return res.status === 404;
   }
   if (c.platform === 'youtube' && c.channel_url) {
-    const res = await fetch(c.channel_url, { signal: AbortSignal.timeout(15000), headers: { 'user-agent': BROWSER_UA } });
+    const res = await safeFetch(c.channel_url, { signal: AbortSignal.timeout(15000), headers: { 'user-agent': BROWSER_UA } });
     return res.status === 404;
   }
   if (c.platform === 'twitch') {

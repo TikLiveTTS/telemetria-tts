@@ -57,7 +57,8 @@ async function handle(ctx, event) {
   if (event.name === 'identified') {
     const displayName = p.display_name ? String(p.display_name).trim().slice(0, 120) : null;
     const avatar = safeUrl(p.avatar_url);
-    const url = safeUrl(p.channel_url) || channelUrl(platform, username);
+    // El channel_url que mande el cliente se ignora: el panel lo enlaza y el servidor lo pide.
+    const url = channelUrl(platform, username);
     const resolveCount = Math.min(2, Math.max(0, intOrNull(p.resolve_count) ?? 1));
 
     // Se pisan los campos de perfil solo si el dato entrante no es peor.

@@ -180,7 +180,7 @@ router.get('/:dataset.csv', async (req, res) => {
     res.end();
   } catch (err) {
     console.error('[export]', err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Error interno' });
   }
 });
 
@@ -194,7 +194,7 @@ router.get('/:dataset.json', async (req, res) => {
     res.json(rows);
   } catch (err) {
     console.error('[export]', err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Error interno' });
   }
 });
 

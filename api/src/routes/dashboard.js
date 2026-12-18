@@ -16,6 +16,8 @@ const { clientIp, normalizeIp } = require('../geo');
 const { issueRecoveryGrant, listRecoveryGrants, cancelRecoveryGrant } = require('../ingest-credential');
 
 const router = express.Router();
+// Ninguna escritura del panel se acepta desde otro origen (SameSite=Lax no cubre subdominios).
+router.use(requireSameOrigin);
 
 // `days` viene del selector de periodo de la cabecera. Se acota para que
 // nadie pueda pedir una ventana absurda y tumbar la DB.
@@ -154,9 +156,9 @@ function recoveryGrantRoute(event, action) {
 }
 
 router.get('/recovery-grants', wrap(() => listRecoveryGrants()));
-router.post('/installs/:machineId/recovery-grant', requireSameOrigin,
+router.post('/installs/:machineId/recovery-grant',
   recoveryGrantRoute('recovery_grant_issued', issueRecoveryGrant));
-router.delete('/installs/:machineId/recovery-grant', requireSameOrigin,
+router.delete('/installs/:machineId/recovery-grant',
   recoveryGrantRoute('recovery_grant_cancelled', cancelRecoveryGrant));
 
 router.get('/sessions/:id/events', wrap((req) => q.sessionEvents(req.params.id)));

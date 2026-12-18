@@ -5,6 +5,8 @@
 // mismo origen, se rechaza. Sin esas cabeceras (curl, scripts) pasa; sigue
 // haciendo falta la sesion.
 function requireSameOrigin(req, res, next) {
+  if (req.method === 'GET' || req.method === 'HEAD') return next();
+
   const site = req.get('Sec-Fetch-Site');
   if (site && site !== 'same-origin' && site !== 'none') return res.status(403).json({ error: 'Forbidden' });
 
