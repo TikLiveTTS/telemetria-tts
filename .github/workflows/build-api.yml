@@ -25,8 +25,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Solo tag por commit: nunca se mueve un tag que alguien ya este usando.
       - uses: docker/build-push-action@v6
+        id: build
         with:
           context: ./api
           push: true
-          tags: ghcr.io/tiklivetts/telemetria-tts-api:latest
+          tags: ghcr.io/tiklivetts/telemetria-tts-api:sha-${{ github.sha }}
+
+      - name: Publicar el digest para docker-compose.yml
+        run: |
+          echo "Para desplegar, fija en docker-compose.yml:" >> "$GITHUB_STEP_SUMMARY"
+          echo "ghcr.io/tiklivetts/telemetria-tts-api@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
