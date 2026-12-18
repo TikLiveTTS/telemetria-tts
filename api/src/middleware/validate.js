@@ -13,6 +13,16 @@ function str(v, max) {
   return s.length > max ? s.slice(0, max) : s;
 }
 
+const MAX_COUNT = 100000;
+
+// `count` se suma en el rollup: si no es un entero razonable, el evento vale 1.
+function withValidCount(props) {
+  if (!('count' in props)) return props;
+  if (Number.isInteger(props.count) && props.count >= 0 && props.count <= MAX_COUNT) return props;
+  const { count, ...rest } = props;
+  return rest;
+}
+
 // Normaliza y valida un batch de ingesta (schema v2). Devuelve
 // { ok: true, payload } o { ok: false, error }.
 function parseBatch(body) {
@@ -51,7 +61,7 @@ function parseBatch(body) {
       ? raw.props
       : {};
 
-    events.push({ connector, name, ts, props });
+    events.push({ connector, name, ts, props: withValidCount(props) });
   }
 
   if (events.length === 0) return { ok: false, error: 'ningun evento valido' };
