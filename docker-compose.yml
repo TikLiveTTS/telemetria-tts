@@ -30,6 +30,9 @@ services:
       INGEST_TOKEN: ${INGEST_TOKEN:?falta INGEST_TOKEN}
       PORT: 4000
       RETENTION_DAYS: ${RETENTION_DAYS:-365}
+      # Solo lo lee la imagen anterior (el codigo nuevo no guarda IP). Quitar cuando
+      # ya no haga falta poder volver a ella.
+      ANONYMIZE_IP: ${ANONYMIZE_IP:-false}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       TZ: ${TZ:-America/Guayaquil}
       TZ_DISPLAY: ${TZ_DISPLAY:-America/Guayaquil}
