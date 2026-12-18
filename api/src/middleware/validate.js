@@ -51,7 +51,9 @@ function parseBatch(body) {
       ? raw.props
       : {};
 
-    events.push({ connector, name, ts, props });
+    const event_id = typeof raw.event_id === 'string' && UUID_RE.test(raw.event_id) ? raw.event_id : null;
+
+    events.push({ connector, name, ts, props, event_id });
   }
 
   if (events.length === 0) return { ok: false, error: 'ningun evento valido' };

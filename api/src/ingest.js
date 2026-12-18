@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { setTimeout: delay } = require('timers/promises');
 const { pool } = require('./db');
 const { geoFromIp, clientIp, normalizeIp, nullGeo } = require('./geo');
 const connectors = require('./connectors');
@@ -28,6 +29,8 @@ const authCounters = {
   recover_ok: 0,
   recover_rejected: 0,
 };
+
+const GEO_WAIT_MS = 500;
 
 class SessionOwnershipError extends Error {}
 
@@ -167,6 +170,41 @@ async function fillSessionGeo(client, sessionId, geo) {
   );
 }
 
+// app.live solo refresca la sesion: no se guarda.
+const isStored = (event) => !(event.connector === 'app' && event.name === 'live');
+
+// Devuelve el id de la fila, o null si ese event_id ya se habia procesado.
+async function insertEvent(client, payload, event) {
+  const { rows } = await client.query(
+    `INSERT INTO events (session_id, machine_id, connector, name, props, app_version, ts, event_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (machine_id, event_id) WHERE event_id IS NOT NULL DO NOTHING
+     RETURNING id`,
+    [
+      payload.session_id, payload.machine_id, event.connector, event.name,
+      JSON.stringify(event.props), payload.app_version, event.ts, event.event_id,
+    ]
+  );
+  return rows.length ? rows[0].id : null;
+}
+
+// La fila se inserta antes de los efectos: si el event_id ya estaba, el
+// conector no vuelve a sumar minutos ni sesiones.
+async function applyEvent(ctx, payload, event) {
+  const connector = connectors.get(event.connector);
+  if (!connector) return; // conector desconocido: se descarta en silencio
+
+  let rowId;
+  if (isStored(event)) {
+    rowId = await insertEvent(ctx.client, payload, event);
+    if (rowId === null) return;
+  }
+  const handled = await connector.handle(ctx, event);
+  if (handled === false && rowId !== undefined) {
+    await ctx.client.query('DELETE FROM events WHERE id = $1', [rowId]);
+  }
+}
+
 // Procesa un batch ya validado. Todo ocurre dentro de una transaccion: o entra
 // el batch entero, o no entra nada.
 async function processBatch(payload, geo, ip) {
@@ -190,23 +228,7 @@ async function processBatch(payload, geo, ip) {
       ip,
     };
 
-    for (const event of payload.events) {
-      const connector = connectors.get(event.connector);
-      if (!connector) continue; // conector desconocido: se descarta en silencio
-
-      const handled = await connector.handle(ctx, event);
-      if (handled === false) continue;
-      if (event.connector === 'app' && event.name === 'live') continue;
-
-      await client.query(
-        `INSERT INTO events (session_id, machine_id, connector, name, props, app_version, ts)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [
-          payload.session_id, payload.machine_id, event.connector, event.name,
-          JSON.stringify(event.props), payload.app_version, event.ts,
-        ]
-      );
-    }
+    for (const event of payload.events) await applyEvent(ctx, payload, event);
 
     await client.query('COMMIT');
   } catch (err) {
@@ -220,9 +242,22 @@ async function processBatch(payload, geo, ip) {
     } else {
       recordIngestFailure(payload, err);
     }
+    throw err;
   } finally {
     if (client) client.release();
   }
+}
+
+const RETRY_AFTER_SECONDS = 30;
+
+// Codigo HTTP que le dice a la app que hacer con el batch: 4xx descartarlo
+// (reintentarlo no lo arregla), 503 conservarlo.
+function failureResponse(res, err) {
+  if (err instanceof SessionOwnershipError) return res.status(409).json({ error: 'session_id en uso' });
+  // Clase 22 de PostgreSQL: dato imposible de guardar (p. ej. un \u0000).
+  if (String(err.code).startsWith('22')) return res.status(400).json({ error: 'evento no almacenable' });
+  res.setHeader('Retry-After', RETRY_AFTER_SECONDS);
+  return res.status(503).json({ error: 'no disponible' });
 }
 
 // Directivas que la app lee en la respuesta. Hoy solo una: los canales que el
@@ -249,17 +284,21 @@ async function ingestHandler(req, res) {
   const payload = parsed.payload;
   const rawIp = clientIp(req);
 
-  // Se responde antes de tocar la DB: la app no debe esperar por la
-  // telemetria, y un fallo aqui jamas debe degradar su experiencia.
-  const directives = await pendingDirectives(payload.machine_id);
-  res.status(202).json({ ok: true, directives });
+  // La geolocalizacion no puede retrasar la respuesta: si tarda, este batch va
+  // sin ella; queda en cache y el siguiente la completa.
+  const geo = await Promise.race([
+    geoFromIp(rawIp).catch(() => nullGeo()),
+    delay(GEO_WAIT_MS, nullGeo(), { ref: false }),
+  ]);
 
-  let geo = nullGeo();
+  // Se responde despues del COMMIT: la app solo borra su cola cuando el dato
+  // ya esta guardado.
   try {
-    geo = await geoFromIp(rawIp);
-  } catch (_) { /* la geolocalizacion es opcional */ }
-
-  await processBatch(payload, geo, normalizeIp(rawIp));
+    await processBatch(payload, geo, normalizeIp(rawIp));
+  } catch (err) {
+    return failureResponse(res, err);
+  }
+  res.status(202).json({ ok: true, directives: await pendingDirectives(payload.machine_id) });
 }
 
 // POST /api/ingest/register — alta del secreto HMAC de una instalacion. Lo
