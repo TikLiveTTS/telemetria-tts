@@ -18,7 +18,7 @@ services:
   api:
     # Fijada por digest: un push a main publica una imagen nueva pero no cambia
     # lo que corre aqui. Desplegar = cambiar este digest y redesplegar.
-    image: ghcr.io/tiklivetts/telemetria-tts-api@sha256:fe9ea584582cc80b8a94176c9dbd3986bba7b653c17914deb1916e1bff40e0a6
+    image: ghcr.io/tiklivetts/telemetria-tts-api@sha256:aa59cc9dce245299eab60d8fc9c263a5a3191f766960d55761de4152dfccf9d1
     depends_on:
       postgres:
         condition: service_healthy
