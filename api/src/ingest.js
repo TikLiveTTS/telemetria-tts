@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const { setTimeout: delay } = require('timers/promises');
 const { pool } = require('./db');
-const { geoFromIp, clientIp, nullGeo } = require('./geo');
+const { geoFromIp, clientIp, normalizeIp, nullGeo } = require('./geo');
 const connectors = require('./connectors');
 const stats = require('./ingest-stats');
 const { parseBatch, ID_RE } = require('./middleware/validate');
@@ -74,12 +74,12 @@ function newUserId() {
 }
 
 // Crea o actualiza la fila de `installs` y devuelve su estado actual.
-async function upsertInstall(client, payload, geo) {
+async function upsertInstall(client, payload, geo, ip) {
   const { rows } = await client.query(
     `INSERT INTO installs
        (machine_id, user_id, account_id, app_version, os_platform, os_release, os_arch, locale,
-        country, country_code, city, lat, lon)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+        country, country_code, city, lat, lon, ip)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      ON CONFLICT (machine_id) DO UPDATE SET
        last_seen_at = NOW(),
        -- Se actualiza cuando el batch trae una cuenta (cambio de cuenta en la
@@ -95,12 +95,13 @@ async function upsertInstall(client, payload, geo) {
        country_code = COALESCE(EXCLUDED.country_code, installs.country_code),
        city         = COALESCE(EXCLUDED.city, installs.city),
        lat          = COALESCE(EXCLUDED.lat, installs.lat),
-       lon          = COALESCE(EXCLUDED.lon, installs.lon)
+       lon          = COALESCE(EXCLUDED.lon, installs.lon),
+       ip           = COALESCE(EXCLUDED.ip, installs.ip)
      RETURNING machine_id, user_id, account_id, first_seen_at`,
     [
       payload.machine_id, newUserId(), payload.account_id, payload.app_version,
       payload.os.platform, payload.os.release, payload.os.arch, payload.os.locale,
-      geo.country, geo.country_code, geo.city, geo.lat, geo.lon,
+      geo.country, geo.country_code, geo.city, geo.lat, geo.lon, ip,
     ]
   );
   return rows[0];
@@ -110,7 +111,7 @@ async function upsertInstall(client, payload, geo) {
 // Si se dejara en manos del evento `startup`, un batch reenviado desde la cola
 // en disco cuyo startup se perdio dejaria caer todos los demas eventos por la
 // clave foranea.
-async function ensureSession(client, payload, geo) {
+async function ensureSession(client, payload, geo, ip) {
   // Una firma valida de una maquina no la autoriza a escribir en sesiones ajenas.
   const { rows: owner } = await client.query(
     'SELECT machine_id FROM sessions WHERE session_id = $1',
@@ -133,13 +134,13 @@ async function ensureSession(client, payload, geo) {
   const { rowCount } = await client.query(
     `INSERT INTO sessions
        (session_id, machine_id, account_id, app_version, os_release,
-        country, country_code, city, lat, lon,
+        country, country_code, city, lat, lon, ip,
         platforms_used, started_at, last_heartbeat_at, first_seen)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'{}',$11,$11,$12)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'{}',$12,$12,$13)
      ON CONFLICT (session_id) DO NOTHING`,
     [
       payload.session_id, payload.machine_id, payload.account_id, payload.app_version, payload.os.release,
-      geo.country, geo.country_code, geo.city, geo.lat, geo.lon,
+      geo.country, geo.country_code, geo.city, geo.lat, geo.lon, ip,
       payload.events[0].ts, prev.length === 0,
     ]
   );
@@ -214,14 +215,14 @@ async function applyEvent(ctx, payload, event) {
 
 // Procesa un batch ya validado. Todo ocurre dentro de una transaccion: o entra
 // el batch entero, o no entra nada.
-async function processBatch(payload, geo) {
+async function processBatch(payload, geo, ip) {
   let client;
   try {
     client = await pool.connect();
     await client.query('BEGIN');
 
-    const install = await upsertInstall(client, payload, geo);
-    await ensureSession(client, payload, geo);
+    const install = await upsertInstall(client, payload, geo, ip);
+    await ensureSession(client, payload, geo, ip);
     await fillSessionGeo(client, payload.session_id, geo);
 
     const ctx = {
@@ -232,6 +233,7 @@ async function processBatch(payload, geo) {
       app_version: payload.app_version,
       os: payload.os,
       geo,
+      ip,
     };
 
     for (const event of payload.events) await applyEvent(ctx, payload, event);
@@ -300,7 +302,7 @@ async function ingestHandler(req, res) {
   // Se responde despues del COMMIT: la app solo borra su cola cuando el dato
   // ya esta guardado.
   try {
-    await processBatch(payload, geo);
+    await processBatch(payload, geo, normalizeIp(rawIp));
   } catch (err) {
     return failureResponse(res, err);
   }

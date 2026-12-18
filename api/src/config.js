@@ -40,6 +40,7 @@ const config = {
   // Minutos sin actividad (TTS, musica, sonidos) tras los que una app conectada
   // se considera 'conectada sin actividad' (probable olvido de desconectar).
   liveIdleMin: Math.max(1, int('LIVE_IDLE_MIN', 30)),
+  anonymizeIp: bool('ANONYMIZE_IP', false),
   trustProxy: bool('TRUST_PROXY', false),
 
   tzDisplay: (process.env.TZ_DISPLAY || 'America/Guayaquil').trim(),

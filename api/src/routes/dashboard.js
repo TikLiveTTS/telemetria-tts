@@ -14,7 +14,7 @@ const product = require('../queries/product');
 const { memo } = require('../memo');
 const { ID_RE } = require('../middleware/validate');
 const { requireSameOrigin } = require('../middleware/requireSameOrigin');
-const { clientIp, truncateIp } = require('../geo');
+const { clientIp, normalizeIp } = require('../geo');
 const { issueRecoveryGrant, listRecoveryGrants, cancelRecoveryGrant } = require('../ingest-credential');
 
 const router = express.Router();
@@ -134,7 +134,7 @@ function audit(req, event, machineId, result) {
     event,
     at: new Date().toISOString(),
     actor: req.session && req.session.u,
-    ip: truncateIp(clientIp(req)),
+    ip: normalizeIp(clientIp(req)),
     machine_id: machineId,
     result,
   }));
@@ -173,6 +173,7 @@ router.get('/status', wrap(async () => ({
   ...ingestStatus(),
   retention_days: config.retentionDays,
   timezone: config.tzDisplay,
+  anonymize_ip: config.anonymizeIp,
   public_origin: config.publicOrigin,
   glitchtip_issues_url: config.glitchtipIssuesUrl,
 })));

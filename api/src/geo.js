@@ -1,18 +1,12 @@
 'use strict';
 
-// IP -> pais, ciudad y coordenadas aproximadas. La IP completa no sale de este
-// proceso ni se guarda: al proveedor solo se le envia la red (/24 en IPv4, /48
-// en IPv6).
-// ponytail: ip-api.com gratuito va sin HTTPS, es solo de uso no comercial y
-// admite 45 consultas por minuto; una base local (DB-IP Lite) lo quitaria.
-
-const net = require('node:net');
 const config = require('./config');
 
+// Resolucion IP → pais/ciudad/coordenadas via ip-api.com (gratis, 45 req/min).
+// Cache en memoria para no gastar cuota: la misma IP se resuelve una vez.
+
 const CACHE_MAX = 50000;
-const PAUSE_AFTER_LIMIT_MS = 60 * 1000;
 const cache = new Map();
-let pausedUntil = 0;
 
 const PRIVATE_RE = /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fe80:|fc00:|fd)/i;
 
@@ -20,25 +14,22 @@ function nullGeo() {
   return { country: null, country_code: null, city: null, lat: null, lon: null };
 }
 
-const cleanIp = (raw) => String(raw || '').replace(/^::ffff:/i, '').trim();
+// Devuelve la IP tal cual o truncada, segun ANONYMIZE_IP.
+function normalizeIp(raw) {
+  if (!raw) return null;
+  const ip = String(raw).replace(/^::ffff:/, '').trim();
+  if (!ip) return null;
+  if (!config.anonymizeIp) return ip;
 
-// Los tres primeros grupos de una IPv6, expandiendo el "::".
-function ipv6Prefix(ip) {
-  const [head, tail] = ip.split('::').map((part) => (part ? part.split(':') : []));
-  const groups = tail === undefined ? head : [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail];
-  return `${groups.slice(0, 3).join(':')}::`;
+  if (ip.includes(':')) {
+    // IPv6 → se conservan los 3 primeros grupos (/48)
+    const parts = ip.split(':');
+    return parts.slice(0, 3).join(':') + '::';
+  }
+  const parts = ip.split('.');
+  if (parts.length !== 4) return ip;
+  return `${parts[0]}.${parts[1]}.${parts[2]}.0`;
 }
-
-// Red de la que viene la IP, sin identificar al equipo. null si no es una IP.
-function truncateIp(raw) {
-  const ip = cleanIp(raw).split('%')[0];
-  if (net.isIPv4(ip)) return ip.replace(/\.\d+$/, '.0');
-  if (net.isIPv6(ip)) return ipv6Prefix(ip);
-  return null;
-}
-
-// Unos 11 km: suficiente para el mapa y las estadisticas.
-const coarse = (value) => (typeof value === 'number' ? Math.round(value * 10) / 10 : null);
 
 // Extrae la IP del cliente. Solo confia en X-Forwarded-For si TRUST_PROXY
 // esta activo: con el puerto expuesto directo, cualquiera podria falsearla.
@@ -47,47 +38,40 @@ function clientIp(req) {
     const fwd = req.headers['x-forwarded-for'];
     if (fwd) {
       const first = String(fwd).split(',')[0].trim();
-      if (first) return cleanIp(first);
+      if (first) return first.replace(/^::ffff:/, '');
     }
   }
-  return cleanIp(req.socket.remoteAddress);
+  return String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
 }
 
 async function geoFromIp(ip) {
-  const clean = cleanIp(ip);
-  const network = PRIVATE_RE.test(clean) ? null : truncateIp(clean);
-  if (!network) return nullGeo();
-  if (cache.has(network)) return cache.get(network);
-  if (Date.now() < pausedUntil) return nullGeo();
+  const clean = String(ip || '').replace(/^::ffff:/, '').trim();
+  if (!clean || PRIVATE_RE.test(clean)) return nullGeo();
+  if (cache.has(clean)) return cache.get(clean);
 
   try {
     const res = await fetch(
-      `http://ip-api.com/json/${encodeURIComponent(network)}?fields=status,country,countryCode,city,lat,lon`,
+      `http://ip-api.com/json/${encodeURIComponent(clean)}?fields=status,country,countryCode,city,lat,lon`,
       { signal: AbortSignal.timeout(4000) }
     );
-    if (res.status === 429) {
-      pausedUntil = Date.now() + PAUSE_AFTER_LIMIT_MS;
-      console.warn('[geo] limite del proveedor alcanzado; sin geolocalizacion durante 1 min');
-      return nullGeo();
-    }
     const data = await res.json();
     const geo = data && data.status === 'success'
       ? {
           country: data.country || null,
           country_code: data.countryCode || null,
           city: data.city || null,
-          lat: coarse(data.lat),
-          lon: coarse(data.lon),
+          lat: typeof data.lat === 'number' ? data.lat : null,
+          lon: typeof data.lon === 'number' ? data.lon : null,
         }
       : nullGeo();
 
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
-    cache.set(network, geo);
+    cache.set(clean, geo);
     return geo;
   } catch (_) {
-    // Fallo de red: no cachear, se reintenta la proxima vez.
+    // Fallo de red o rate limit: no cachear, se reintenta la proxima vez.
     return nullGeo();
   }
 }
 
-module.exports = { geoFromIp, nullGeo, clientIp, truncateIp };
+module.exports = { geoFromIp, nullGeo, clientIp, normalizeIp };
