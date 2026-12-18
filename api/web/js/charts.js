@@ -6,7 +6,7 @@ const css = getComputedStyle(document.documentElement);
 const token = (name, fallback) => (css.getPropertyValue(name) || fallback).trim();
 
 export const COLORS = {
-  accent: token('--accent', '#fe2c55'),
+  accent: token('--accent', '#f0213a'),
   accent2: token('--accent-2', '#25f4ee'),
   ok: token('--ok', '#22c55e'),
   warn: token('--warn', '#f59e0b'),

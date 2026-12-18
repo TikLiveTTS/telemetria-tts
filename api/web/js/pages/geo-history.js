@@ -21,7 +21,7 @@ const GRACE_MS = 5 * 60 * 1000;
 // De mas a menos actividad: ese es tambien el orden de apilado. Mismos colores
 // que los puntos del mapa.
 const STATES = [
-  { key: 'live', label: 'En live', color: '#fe2c55' },
+  { key: 'live', label: 'En live', color: '#F0213A' },
   { key: 'idle', label: 'Conectada sin actividad', color: '#f59e0b' },
   { key: 'open', label: 'Solo app abierta', color: '#9ca3af' },
 ];
@@ -44,6 +44,7 @@ function stateIn(session, a, b) {
 export async function geoHistoryPage(view) {
   view.append(skeleton(3));
   const rows = await api.get(`/api/dashboard/geo/history?days=${range.days}`);
+  if (!view.isConnected) return; // se navego a otra pagina mientras esperaba
   const sessions = rows.map((r) => ({ ...r, s: Date.parse(r.start), e: Date.parse(r.end) + GRACE_MS }));
 
   const { bucketMs } = range;

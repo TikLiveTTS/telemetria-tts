@@ -3,6 +3,7 @@ import { el, num, compact, minutes, date, relative, skeleton, countryName, avata
 import { barChart, updateChart } from '../charts.js';
 import { openDrawer, closeDrawer } from '../drawer.js';
 import { openModal, closeModal } from '../modal.js';
+import { flatMap, hasWebGL } from '../flatmap.js';
 
 // Mapa real con MapLibre GL, sin API key: estilo vectorial gratis de CARTO
 // (Positron) con sus propios tiles/sprite/glyphs, nitido a cualquier zoom.
@@ -13,12 +14,28 @@ let mapReady = false;
 let pendingPoints = null; // llegados antes de que el mapa cargara
 const shown = new Set(['live']); // estados visibles; por defecto solo en live
 const allPoints = (live) => [...live.points.map((p) => ({ ...p, st: 'live' })), ...(live.other_points || [])];
+const STATE_COLORS = { live: '#F0213A', idle: '#f59e0b', open: '#9ca3af' };
+let flat = null; // mapa SVG cuando no hay WebGL
+let flatPoints = [];
+
+function paintFlat() {
+  flat.setPoints(flatPoints
+    .filter((p) => p.lat != null && p.lon != null && visible.has(p.st || 'live'))
+    .map((p) => ({
+      lat: p.lat, lon: p.lon, color: STATE_COLORS[p.st || 'live'],
+      title: [p.city, countryName(p.country_code, p.country)].filter(Boolean).join(', '),
+      onSelect: () => showInstall(p.machine_id),
+    })));
+}
+
 export function applyFilter() {
+  if (flat) return paintFlat();
   if (mapReady && map.getLayer('point')) map.setFilter('point', ['in', ['get', 'st'], ['literal', [...visible]]]);
 }
 
 export function destroyMap() {
   if (map) { map.remove(); map = null; }
+  flat = null;
   mapReady = false;
 }
 
@@ -38,6 +55,7 @@ function pointsToGeoJson(points) {
 // Actualiza los puntos de un mapa YA cargado, sin recrearlo (usado por el
 // refresco periodico: recrear el mapa cada 60s reiniciaria zoom/posicion).
 export function updateMapPoints(points) {
+  if (flat) { flatPoints = points; paintFlat(); return; }
   if (!mapReady) { pendingPoints = points; return; }
   const source = map.getSource('points');
   if (source) source.setData(pointsToGeoJson(points));
@@ -49,6 +67,11 @@ export function renderMap(container, points, states = shown) {
   visible = states;
   destroyMap();
   pendingPoints = null;
+  if (!hasWebGL()) {
+    flat = flatMap(container);
+    updateMapPoints(points);
+    return;
+  }
 
   map = new maplibregl.Map({
     container,
@@ -72,7 +95,7 @@ export function renderMap(container, points, states = shown) {
       type: 'circle',
       source: 'points',
       paint: {
-        'circle-color': ['match', ['get', 'st'], 'live', '#fe2c55', 'idle', '#f59e0b', '#9ca3af'],
+        'circle-color': ['match', ['get', 'st'], 'live', STATE_COLORS.live, 'idle', STATE_COLORS.idle, STATE_COLORS.open],
         'circle-radius': 6,
         'circle-stroke-width': 2,
         'circle-stroke-color': '#fff',
@@ -257,7 +280,7 @@ export async function geoPage(view) {
     api.get('/api/dashboard/geo/countries?limit=20'),
   ]);
 
-  if (myId !== renderId) return; // se navego a otra pagina mientras esperaba
+  if (myId !== renderId || !view.isConnected) return; // se navego a otra pagina mientras esperaba
 
   const mapDiv = el('div', { id: 'map-canvas' });
   countriesTbody = el('tbody', {}, countries.length
