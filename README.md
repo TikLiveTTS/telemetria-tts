@@ -171,10 +171,9 @@ docker compose exec api node tools/seed.js --clean
 
 ## Privacidad
 
-Por defecto se guarda la IP completa junto con pais, ciudad y coordenadas
-aproximadas. Eso es un dato personal en la UE. Si necesitas reducir la
-exposicion, `ANONYMIZE_IP=true` trunca la IP a /24 (IPv4) o /48 (IPv6) antes de
-escribirla, sin perder el mapa ni las estadisticas por pais.
+La IP no se guarda. Para estimar pais y ciudad se envia a `ipwho.is`, por HTTPS,
+solo la red de origen (/24 en IPv4, /48 en IPv6); las coordenadas se redondean
+(unos 11 km). Los registros anteriores a este cambio no se han modificado.
 
 `RETENTION_DAYS` (365 por defecto) controla cuanto viven los eventos crudos.
 Los agregados diarios sobreviven a la purga.

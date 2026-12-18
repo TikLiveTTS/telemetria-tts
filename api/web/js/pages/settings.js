@@ -51,7 +51,7 @@ export async function settingsPage(view) {
         el('dl', { class: 'kv' },
           el('dt', { text: 'Zona horaria' }),  el('dd', { text: s.timezone }),
           el('dt', { text: 'Retencion' }),     el('dd', { text: `${s.retention_days} dias de eventos crudos` }),
-          el('dt', { text: 'IP anonimizada' }), el('dd', { text: s.anonymize_ip ? 'si, se recorta el ultimo tramo de la IP antes de guardarla' : 'no, se guarda completa' }),
+          el('dt', { text: 'Direcciones IP' }), el('dd', { text: 'no se guardan en registros nuevos' }),
           el('dt', { text: 'Origen publico' }), el('dd', { class: 'mono', text: s.public_origin }),
         )
       ),
