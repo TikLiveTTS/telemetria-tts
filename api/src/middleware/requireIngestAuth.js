@@ -89,8 +89,13 @@ async function verifySignedRequest(signed) {
 
 // Motivos que caen al token compartido: el servidor no puede comprobar la firma
 // (secreto ausente o desincronizado), no es que la peticion sea sospechosa.
-const FALLBACK_REASONS = { no_secret: 'auth_fallback_no_secret', bad_signature: 'auth_fallback_bad_signature' };
-const REJECT_REASONS = { stale_ts: 'auth_rejected_stale_ts', replayed_nonce: 'auth_rejected_replayed_nonce' };
+const FALLBACK_REASONS = {
+  no_secret: 'auth_fallback_no_secret',
+  bad_signature: 'auth_fallback_bad_signature',
+  // Un reloj desviado no es un ataque: rechazarlo solo conseguia que la app perdiera datos.
+  stale_ts: 'auth_fallback_stale_ts',
+};
+const REJECT_REASONS = { replayed_nonce: 'auth_rejected_replayed_nonce' };
 
 function unauthorized(res, metric) {
   recordAuthEvent(metric);
@@ -99,8 +104,8 @@ function unauthorized(res, metric) {
 
 // Firma HMAC por instalacion; sin cabeceras de firma completas cae al token
 // compartido (clientes viejos o a medio actualizar). Con firma, el secreto
-// ausente o la firma distinta tambien caen al token; ts caducado y nonce
-// repetido se rechazan siempre.
+// ausente, la firma distinta o el ts fuera de ventana tambien caen al token;
+// el nonce repetido se rechaza siempre.
 async function requireIngestAuth(req, res, next) {
   const signed = readSignedRequest(req);
   if (!signed) {

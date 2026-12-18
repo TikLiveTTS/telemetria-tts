@@ -14,7 +14,7 @@ if (!process.env.TEST_DATABASE_URL) {
 
   const { migrate } = require('../db/migrate');
   const { pool } = require('./db');
-  const { registerIngestSecret, resetIngestSecret } = require('./ingest-credential');
+  const { registerIngestSecret, issueRecoveryGrant, cancelRecoveryGrant, recoverIngestSecret } = require('./ingest-credential');
 
   const A = 'a'.repeat(64);
   const B = 'b'.repeat(64);
@@ -60,26 +60,47 @@ if (!process.env.TEST_DATABASE_URL) {
         assert.ok(results.every((r) => r === 'registered' || r === 'already_registered'));
       });
 
-      await t.test('reset administrativo borra solo esa fila y permite el registro nuevo', async () => {
-        assert.equal(await resetIngestSecret('cred_nueva'), true);
-        assert.equal(await resetIngestSecret('cred_nueva'), false, 'sin secreto: nada que borrar');
-        assert.equal(await resetIngestSecret('cred_inexistente'), false);
-        assert.equal(await secretOf('cred_misma'), A, 'otras instalaciones intactas');
-        assert.equal(await registerIngestSecret('cred_nueva', B, 'usr_x'), 'registered');
-        assert.equal(await secretOf('cred_nueva'), B);
+      await t.test('emitir un codigo no libera el secreto vigente', async () => {
+        assert.ok(await issueRecoveryGrant('cred_nueva'));
+        assert.equal(await registerIngestSecret('cred_nueva', B, 'usr_x'), 'mismatch');
+        assert.equal(await secretOf('cred_nueva'), A);
+      });
+
+      await t.test('codigo erroneo, de otra instalacion, anulado, sustituido o caducado: no cambia nada', async () => {
+        const first = await issueRecoveryGrant('cred_nueva');
+        const second = await issueRecoveryGrant('cred_nueva');
+        assert.equal(await recoverIngestSecret('cred_nueva', 'f'.repeat(32), B), false);
+        assert.equal(await recoverIngestSecret('cred_misma', second.code, B), false);
+        assert.equal(await recoverIngestSecret('cred_nueva', first.code, B), false);
+        assert.equal(await cancelRecoveryGrant('cred_nueva'), true);
+        assert.equal(await recoverIngestSecret('cred_nueva', second.code, B), false);
+        const third = await issueRecoveryGrant('cred_nueva');
+        await pool.query(`UPDATE ingest_recovery_grants SET expires_at = NOW() - INTERVAL '1 second'`);
+        assert.equal(await recoverIngestSecret('cred_nueva', third.code, B), false);
+        assert.equal(await secretOf('cred_nueva'), A);
+        assert.equal(await issueRecoveryGrant('cred_inexistente'), null);
+      });
+
+      await t.test('un solo uso: de varios intentos simultaneos gana uno', async () => {
+        const { code } = await issueRecoveryGrant('cred_nueva');
+        const secrets = ['1', '2', '3', '4', '5'].map((c) => c.repeat(64));
+        const results = await Promise.all(secrets.map((s) => recoverIngestSecret('cred_nueva', code, s)));
+        assert.equal(results.filter(Boolean).length, 1);
+        assert.equal(await secretOf('cred_nueva'), secrets[results.indexOf(true)]);
+        assert.equal(await recoverIngestSecret('cred_nueva', code, B), false);
       });
     } finally {
       await clean();
     }
   });
 
-  test('HTTP: el token y el machine_id no bastan para sobrescribir; el reset exige sesion del panel', async () => {
+  test('HTTP: el token y el machine_id no bastan para sobrescribir; el codigo exige sesion del panel', async () => {
     const express = require('express');
     const cookieParser = require('cookie-parser');
     const { requireAuth } = require('./middleware/requireAuth');
     const { requireIngestToken } = require('./middleware/requireIngestToken');
     const { issueCookie } = require('./auth');
-    const { registerHandler } = require('./ingest');
+    const { registerHandler, recoverHandler } = require('./ingest');
     const dashboardRoutes = require('./routes/dashboard');
 
     const app = express();
@@ -87,6 +108,7 @@ if (!process.env.TEST_DATABASE_URL) {
     app.use(cookieParser());
     app.post('/test-login', (req, res) => { issueCookie(res); res.json({ ok: true }); });
     app.post('/api/ingest/register', requireIngestToken, registerHandler);
+    app.post('/api/ingest/recover', requireIngestToken, recoverHandler);
     app.use('/api/dashboard', requireAuth, dashboardRoutes);
     const server = await new Promise((resolve) => { const l = app.listen(0, '127.0.0.1', () => resolve(l)); });
     const base = `http://127.0.0.1:${server.address().port}`;
@@ -95,7 +117,12 @@ if (!process.env.TEST_DATABASE_URL) {
       headers: { 'Content-Type': 'application/json', 'X-Ingest-Token': token },
       body: JSON.stringify({ machine_id: 'cred_http', secret }),
     });
-    const reset = (headers = {}) => fetch(`${base}/api/dashboard/installs/cred_http/reset-ingest-secret`, { method: 'POST', headers });
+    const grant = (headers = {}) => fetch(`${base}/api/dashboard/installs/cred_http/recovery-grant`, { method: 'POST', headers });
+    const recover = (code, secret) => fetch(`${base}/api/ingest/recover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Ingest-Token': 'integration-token' },
+      body: JSON.stringify({ machine_id: 'cred_http', code, secret }),
+    });
 
     await clean();
     try {
@@ -108,31 +135,28 @@ if (!process.env.TEST_DATABASE_URL) {
       assert.equal(await secretOf('cred_http'), A, 'el token compartido no sobrescribe');
       assert.equal((await register(B, 'token-falso')).status, 401);
 
-      assert.equal((await reset()).status, 401, 'reset sin sesion del panel');
-      assert.equal((await reset({ 'X-Ingest-Token': 'integration-token' })).status, 401, 'el token compartido no resetea');
-      assert.equal(await secretOf('cred_http'), A);
+      assert.equal((await grant()).status, 401, 'sin sesion del panel');
+      assert.equal((await grant({ 'X-Ingest-Token': 'integration-token' })).status, 401);
 
       const cookie = (await fetch(`${base}/test-login`, { method: 'POST' })).headers.get('set-cookie').split(';')[0];
-      assert.equal((await reset({ cookie, Origin: 'https://evil.example.net' })).status, 403, 'otro origen aunque lleve la cookie');
-      assert.equal((await reset({ cookie, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
-      assert.equal(await secretOf('cred_http'), A, 'el CSRF no resetea');
+      assert.equal((await grant({ cookie, Origin: 'https://evil.example.net' })).status, 403);
+      assert.equal((await grant({ cookie, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
 
       const lines = [];
       const warn = console.warn;
       console.warn = (...args) => { lines.push(args.join(' ')); };
-      let first;
-      try { first = await reset({ cookie }); await reset({ cookie }); } finally { console.warn = warn; }
-      assert.equal(first.status, 200);
-      const audit = lines.filter((l) => l.startsWith('[audit]')).map((l) => JSON.parse(l.slice(8)));
-      assert.deepEqual(audit.map((a) => [a.event, a.result, a.machine_id, a.actor]), [
-        ['ingest_secret_reset', 'reset', 'cred_http', 'admin'],
-        ['ingest_secret_reset', 'sin_secreto', 'cred_http', 'admin'],
-      ]);
-      assert.ok(audit[0].at && 'ip' in audit[0]);
-      assert.ok(!lines.join('\n').includes(A) && !lines.join('\n').includes(B), 'el log no contiene secretos');
+      let issued;
+      try { issued = await (await grant({ cookie })).json(); } finally { console.warn = warn; }
+      assert.match(issued.code, /^[0-9a-f]{32}$/);
+      assert.ok(!lines.join(' ').includes(issued.code), 'el log no contiene el codigo');
 
-      assert.equal((await register(B)).status, 200, 'tras el reset la instalacion registra su secreto');
+      assert.equal((await recover('corto', B)).status, 400);
+      assert.equal((await recover('f'.repeat(32), B)).status, 403);
+      const ok = await recover(issued.code, B);
+      assert.deepEqual([ok.status, (await ok.json()).status], [200, 'recovered']);
+      assert.equal((await recover(issued.code, A)).status, 403, 'ya usado');
       assert.equal(await secretOf('cred_http'), B);
+      assert.equal((await (await register(B)).json()).status, 'already_registered', 'reintento tras respuesta perdida');
     } finally {
       await clean();
       server.close();

@@ -5,7 +5,7 @@ const { pool } = require('./db');
 const { geoFromIp, clientIp, normalizeIp, nullGeo } = require('./geo');
 const connectors = require('./connectors');
 const { parseBatch, ID_RE } = require('./middleware/validate');
-const { registerIngestSecret } = require('./ingest-credential');
+const { registerIngestSecret, recoverIngestSecret } = require('./ingest-credential');
 
 // ponytail: se reinicia al reiniciar la API; persistirla cuando haga falta historial entre reinicios.
 const ingestFailures = { batches: 0, events: 0 };
@@ -13,7 +13,7 @@ const ingestFailures = { batches: 0, events: 0 };
 //  legacy_ingest_batches      aceptado con token, sin cabeceras de firma (cliente viejo)
 //  auth_fallback_no_secret    firmado, el servidor no tiene secreto de ese machine_id -> token
 //  auth_fallback_bad_signature firmado, la firma no coincide con el secreto guardado -> token
-//  auth_rejected_stale_ts     firmado con ts fuera de ventana (401)
+//  auth_fallback_stale_ts     ts fuera de ventana (reloj desviado) -> token
 //  auth_rejected_replayed_nonce firma valida con nonce ya usado (401)
 //  auth_rejected_bad_token    sin firma valida y sin token valido (401)
 //  register_mismatch          /register con un secreto distinto al guardado (409)
@@ -21,10 +21,12 @@ const authCounters = {
   legacy_ingest_batches: 0,
   auth_fallback_no_secret: 0,
   auth_fallback_bad_signature: 0,
-  auth_rejected_stale_ts: 0,
   auth_rejected_replayed_nonce: 0,
   auth_rejected_bad_token: 0,
   register_mismatch: 0,
+  auth_fallback_stale_ts: 0,
+  recover_ok: 0,
+  recover_rejected: 0,
 };
 
 class SessionOwnershipError extends Error {}
@@ -286,6 +288,27 @@ async function registerHandler(req, res, next) {
   res.json({ ok: true, status });
 }
 
+// POST /api/ingest/recover — cambia el secreto usando un codigo de un solo uso.
+// Mismo 403 para codigo erroneo, caducado o ya usado.
+async function recoverHandler(req, res, next) {
+  const { machine_id: machineId, code, secret } = req.body || {};
+  const valid = typeof machineId === 'string' && ID_RE.test(machineId)
+    && typeof code === 'string' && /^[0-9a-f]{32}$/.test(code)
+    && typeof secret === 'string' && /^[0-9a-f]{64}$/.test(secret);
+  if (!valid) return res.status(400).json({ error: 'peticion invalida' });
+
+  try {
+    if (await recoverIngestSecret(machineId, code, secret)) {
+      recordAuthEvent('recover_ok');
+      return res.json({ ok: true, status: 'recovered' });
+    }
+  } catch (err) {
+    return next(err);
+  }
+  recordAuthEvent('recover_rejected');
+  res.status(403).json({ error: 'codigo no valido' });
+}
+
 // POST /api/ping — contrato v1 antiguo, traducido al conector `app`.
 async function legacyPingHandler(req, res) {
   const b = req.body || {};
@@ -319,6 +342,7 @@ module.exports = {
   ingestHandler,
   legacyPingHandler,
   registerHandler,
+  recoverHandler,
   ingestStatus,
   recordLegacyIngest,
   recordAuthEvent,

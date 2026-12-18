@@ -10,13 +10,12 @@ function stub(file, exports) {
 }
 
 let outcome = 'registered';
-let resetResult = true;
 stub('config.js', { ingestToken: 'shared-token', maxEventsPerBatch: 100 });
 stub('db.js', { pool: { query: async () => ({ rows: [], rowCount: 0 }) } });
 stub('geo.js', { geoFromIp: async () => ({}), clientIp: () => '1.1.1.1', normalizeIp: (i) => i, nullGeo: () => ({}) });
 stub('ingest-credential.js', {
   registerIngestSecret: async () => { if (outcome instanceof Error) throw outcome; return outcome; },
-  resetIngestSecret: async () => resetResult,
+  recoverIngestSecret: async () => false,
 });
 
 const { registerHandler, ingestStatus } = require('./ingest');

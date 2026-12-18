@@ -3,9 +3,9 @@
 const crypto = require('crypto');
 const { pool } = require('./db');
 
-// Credencial HMAC por instalacion. Un secreto ya fijado solo se puede borrar por
-// recuperacion administrativa (resetIngestSecret): ni el token compartido ni el
-// machine_id bastan para reemplazarlo.
+// Credencial HMAC por instalacion. Un secreto ya fijado solo se reemplaza con un
+// codigo de recuperacion emitido desde el panel: ni el token compartido ni el
+// machine_id bastan, y no hay ningun momento en que quede libre para otro.
 
 function sameSecret(a, b) {
   const da = crypto.createHash('sha256').update(String(a)).digest();
@@ -42,15 +42,44 @@ async function registerIngestSecret(machineId, secret, userId) {
   return 'mismatch';
 }
 
-// Recuperacion administrativa: deja la instalacion sin secreto para que vuelva a
-// registrarse. Solo esa fila; el resto de datos de la instalacion no se toca.
-async function resetIngestSecret(machineId) {
+const GRANT_MINUTES = 60;
+
+const hashCode = (code) => crypto.createHash('sha256').update(code).digest('hex');
+
+// Recuperacion administrativa: emite un codigo que el usuario pega en su app.
+// Uno vigente por instalacion (emitir otro anula el anterior). Devuelve null si
+// la instalacion no existe.
+async function issueRecoveryGrant(machineId) {
+  const code = crypto.randomBytes(16).toString('hex');
+  const { rows } = await pool.query(
+    `INSERT INTO ingest_recovery_grants (machine_id, code_hash, expires_at)
+     SELECT machine_id, $2, NOW() + make_interval(mins => $3::int) FROM installs WHERE machine_id = $1
+     ON CONFLICT (machine_id) DO UPDATE SET code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at
+     RETURNING expires_at`,
+    [machineId, hashCode(code), GRANT_MINUTES]
+  );
+  return rows.length ? { code, expiresAt: rows[0].expires_at } : null;
+}
+
+async function cancelRecoveryGrant(machineId) {
+  const { rowCount } = await pool.query('DELETE FROM ingest_recovery_grants WHERE machine_id = $1', [machineId]);
+  return rowCount > 0;
+}
+
+// Consume el codigo y cambia el secreto en una sola sentencia: de dos intentos
+// simultaneos solo uno encuentra la autorizacion.
+async function recoverIngestSecret(machineId, code, secret) {
   const { rowCount } = await pool.query(
-    `UPDATE installs SET ingest_secret = NULL, ingest_secret_registered_at = NULL
-     WHERE machine_id = $1 AND ingest_secret IS NOT NULL`,
-    [machineId]
+    `WITH consumed AS (
+       DELETE FROM ingest_recovery_grants
+        WHERE machine_id = $1 AND code_hash = $2 AND expires_at > NOW()
+       RETURNING machine_id
+     )
+     UPDATE installs SET ingest_secret = $3, ingest_secret_registered_at = NOW()
+       FROM consumed WHERE installs.machine_id = consumed.machine_id`,
+    [machineId, hashCode(code), secret]
   );
   return rowCount > 0;
 }
 
-module.exports = { registerIngestSecret, resetIngestSecret };
+module.exports = { registerIngestSecret, issueRecoveryGrant, cancelRecoveryGrant, recoverIngestSecret };

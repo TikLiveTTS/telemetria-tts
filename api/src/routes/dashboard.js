@@ -13,7 +13,7 @@ const { memo } = require('../memo');
 const { ID_RE } = require('../middleware/validate');
 const { requireSameOrigin } = require('../middleware/requireSameOrigin');
 const { clientIp, normalizeIp } = require('../geo');
-const { resetIngestSecret } = require('../ingest-credential');
+const { issueRecoveryGrant, cancelRecoveryGrant } = require('../ingest-credential');
 
 const router = express.Router();
 
@@ -123,11 +123,10 @@ router.get('/installs/:machineId', async (req, res) => {
   }
 });
 
-// Registro de auditoria en stdout (una linea JSON). Nunca incluye secretos: el
-// reset no los lee ni los devuelve.
-function auditReset(req, machineId, result) {
+// Registro de auditoria en stdout (una linea JSON). Nunca incluye el codigo.
+function audit(req, event, machineId, result) {
   console.warn('[audit]', JSON.stringify({
-    event: 'ingest_secret_reset',
+    event,
     at: new Date().toISOString(),
     actor: req.session && req.session.u,
     ip: normalizeIp(clientIp(req)),
@@ -136,24 +135,28 @@ function auditReset(req, machineId, result) {
   }));
 }
 
-// Recuperacion administrativa de una credencial desincronizada: borra el secreto
-// de esa instalacion para que la app vuelva a registrar el suyo. Solo con sesion
-// del panel y desde el propio panel; no hay forma de hacerlo con el token compartido.
-router.post('/installs/:machineId/reset-ingest-secret', requireSameOrigin, async (req, res) => {
-  const { machineId } = req.params;
-  if (!ID_RE.test(machineId)) return res.status(400).json({ error: 'machine_id invalido' });
-  try {
-    if (!(await resetIngestSecret(machineId))) {
-      auditReset(req, machineId, 'sin_secreto');
-      return res.status(404).json({ error: 'sin secreto registrado' });
+// Recuperacion de una credencial desincronizada: emite o anula el codigo de un
+// solo uso. Solo con sesion del panel y desde el propio panel.
+function recoveryGrantRoute(event, action) {
+  return async (req, res) => {
+    const { machineId } = req.params;
+    if (!ID_RE.test(machineId)) return res.status(400).json({ error: 'machine_id invalido' });
+    try {
+      const outcome = await action(machineId);
+      audit(req, event, machineId, outcome ? 'ok' : 'no_encontrado');
+      if (!outcome) return res.status(404).json({ error: 'no encontrado' });
+      res.json(outcome === true ? { ok: true } : { ok: true, ...outcome });
+    } catch (err) {
+      console.error('[dashboard]', err.message);
+      res.status(500).json({ error: 'Error interno' });
     }
-    auditReset(req, machineId, 'reset');
-    res.json({ ok: true });
-  } catch (err) {
-    console.error('[dashboard]', err.message);
-    res.status(500).json({ error: 'Error interno' });
-  }
-});
+  };
+}
+
+router.post('/installs/:machineId/recovery-grant', requireSameOrigin,
+  recoveryGrantRoute('recovery_grant_issued', issueRecoveryGrant));
+router.delete('/installs/:machineId/recovery-grant', requireSameOrigin,
+  recoveryGrantRoute('recovery_grant_cancelled', cancelRecoveryGrant));
 
 router.get('/sessions/:id/events', wrap((req) => q.sessionEvents(req.params.id)));
 
