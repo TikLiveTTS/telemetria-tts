@@ -96,10 +96,15 @@ const FALLBACK_REASONS = {
 };
 const REJECT_REASONS = { stale_ts: 'auth_rejected_stale_ts', replayed_nonce: 'auth_rejected_replayed_nonce' };
 
-function unauthorized(res, metric, machineId) {
+function unauthorized(res, metric, machineId, detail) {
   recordAuthEvent(metric, machineId);
-  return res.status(401).json({ error: 'Unauthorized' });
+  return res.status(401).json({ error: 'Unauthorized', ...detail });
 }
+
+// Con el reloj desviado la app no puede firmar dentro de la ventana. Se le dice
+// la hora del servidor para que corrija su desfase y vuelva a FIRMAR; la
+// ventana no cambia y la hora no sirve a quien no tenga el secreto.
+const rejectionDetail = (reason) => (reason === 'stale_ts' ? { code: 'stale_timestamp', server_time: Date.now() } : undefined);
 
 // Firma HMAC por instalacion; sin cabeceras de firma completas cae al token
 // compartido (clientes viejos o a medio actualizar). Con firma, el secreto
@@ -123,7 +128,7 @@ async function requireIngestAuth(req, res, next) {
     stats.count('auth_signed_ok');
     return next();
   }
-  if (REJECT_REASONS[reason]) return unauthorized(res, REJECT_REASONS[reason], signed.machineId);
+  if (REJECT_REASONS[reason]) return unauthorized(res, REJECT_REASONS[reason], signed.machineId, rejectionDetail(reason));
   if (!hasValidIngestToken(req)) return unauthorized(res, 'auth_rejected_bad_token', signed.machineId);
   recordAuthEvent(FALLBACK_REASONS[reason], signed.machineId);
   next();

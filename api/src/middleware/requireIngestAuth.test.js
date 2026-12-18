@@ -176,3 +176,19 @@ test('rechaza el batch si el session_id pertenece a otra maquina', async () => {
   await ingestHandler(request({ machineId: 'machine-b', sessionId: '11111111-1111-1111-1111-111111111111' }), res);
   assert.equal(committed.length, 1);
 });
+
+test('el 401 por reloj desfasado lleva la hora del servidor; re-firmando con ella pasa', async () => {
+  const clientClock = Date.now() - 3 * 3600 * 1000;
+  const headersAt = (ts, nonce) => {
+    const signed = { machineId: 'machine-a', sessionId: SESSION, ts: String(ts), nonce };
+    return { 'x-ingest-ts': signed.ts, 'x-ingest-nonce': nonce, 'x-ingest-signature': sign(secrets['machine-a'], signed) };
+  };
+  const reply = await new Promise((resolve) => {
+    const res = { status(code) { this.code = code; return this; }, json(body) { resolve({ code: this.code, body }); } };
+    requireIngestAuth(request({ machineId: 'machine-a', headers: headersAt(clientClock, 'skew-1') }), res, resolve);
+  });
+  assert.equal(reply.code, 401);
+  assert.equal(reply.body.code, 'stale_timestamp');
+  const offset = reply.body.server_time - clientClock;
+  assert.equal(await run(request({ machineId: 'machine-a', headers: headersAt(clientClock + offset, 'skew-2') })), 'next');
+});
