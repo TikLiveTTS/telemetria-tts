@@ -105,7 +105,7 @@ async function daily(days, unit = 'day') {
      ),
      -- Antes del primer dato no hay ceros: no se estaba midiendo (el grafico deja hueco).
      first AS (
-       SELECT date_trunc($3, (MIN(started_at) AT TIME ZONE $2)::date)::date AS day FROM sessions
+       SELECT date_trunc($3, (MIN(started_at) AT TIME ZONE $2)::date)::date AS since FROM sessions
      ),
      s AS (
        SELECT date_trunc($3, (started_at AT TIME ZONE $2)::date)::date AS day,
@@ -123,9 +123,9 @@ async function daily(days, unit = 'day') {
         GROUP BY 1
      )
      SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
-            CASE WHEN d.day >= first.day THEN COALESCE(s.sessions, 0) END AS sessions,
-            CASE WHEN d.day >= first.day THEN COALESCE(s.users, 0) END    AS users,
-            CASE WHEN d.day >= first.day THEN COALESCE(n.installs, 0) END AS installs
+            CASE WHEN d.day >= first.since THEN COALESCE(s.sessions, 0) END AS sessions,
+            CASE WHEN d.day >= first.since THEN COALESCE(s.users, 0) END    AS users,
+            CASE WHEN d.day >= first.since THEN COALESCE(n.installs, 0) END AS installs
        FROM d CROSS JOIN first LEFT JOIN s USING (day) LEFT JOIN n USING (day)
       ORDER BY d.day`,
     [days, TZ, unit, step]
