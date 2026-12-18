@@ -14,7 +14,7 @@ if (!process.env.TEST_DATABASE_URL) {
 
   const { migrate } = require('../db/migrate');
   const { pool } = require('./db');
-  const { registerIngestSecret, issueRecoveryGrant, cancelRecoveryGrant, recoverIngestSecret } = require('./ingest-credential');
+  const { registerIngestSecret, listRecoveryGrants, issueRecoveryGrant, cancelRecoveryGrant, recoverIngestSecret } = require('./ingest-credential');
 
   const A = 'a'.repeat(64);
   const B = 'b'.repeat(64);
@@ -62,6 +62,8 @@ if (!process.env.TEST_DATABASE_URL) {
 
       await t.test('emitir un codigo no libera el secreto vigente', async () => {
         assert.ok(await issueRecoveryGrant('cred_nueva'));
+        const pending = await listRecoveryGrants();
+        assert.deepEqual(Object.keys(pending.find((g) => g.machine_id === 'cred_nueva')), ['machine_id', 'expires_at']);
         assert.equal(await registerIngestSecret('cred_nueva', B, 'usr_x'), 'mismatch');
         assert.equal(await secretOf('cred_nueva'), A);
       });

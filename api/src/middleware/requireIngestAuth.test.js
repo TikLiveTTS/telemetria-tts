@@ -125,12 +125,12 @@ test('firma mala + token malo o ausente: 401 y se cuenta como rejected_bad_token
   assert.equal(count('auth_rejected_bad_token'), before + 2);
 });
 
-test('ts caducado + token bueno: pasa como fallback (reloj desviado)', async () => {
-  const before = count('auth_fallback_stale_ts');
+test('ts caducado se rechaza aunque el token sea bueno', async () => {
+  const before = count('auth_rejected_stale_ts');
   const stale = { machineId: 'machine-a', sessionId: SESSION, ts: String(Date.now() - 6 * 60 * 1000), nonce: 'old-token' };
   const headers = { ...TOKEN, 'x-ingest-ts': stale.ts, 'x-ingest-nonce': stale.nonce, 'x-ingest-signature': sign(secrets['machine-a'], stale) };
-  assert.equal(await run(request({ machineId: 'machine-a', headers })), 'next');
-  assert.equal(count('auth_fallback_stale_ts'), before + 1);
+  assert.equal(await run(request({ machineId: 'machine-a', headers })), 401);
+  assert.equal(count('auth_rejected_stale_ts'), before + 1);
 });
 
 test('nonce reutilizado con firma valida se rechaza aunque el token sea bueno', async () => {
@@ -162,7 +162,7 @@ test('un error de la BD no se interpreta como secreto inexistente', async () => 
 
 test('firma valida no toca los contadores de fallback ni de rechazo', async () => {
   const names = ['legacy_ingest_batches', 'auth_fallback_no_secret', 'auth_fallback_bad_signature',
-    'auth_fallback_stale_ts', 'auth_rejected_replayed_nonce', 'auth_rejected_bad_token'];
+    'auth_rejected_stale_ts', 'auth_rejected_replayed_nonce', 'auth_rejected_bad_token'];
   const before = names.map(count);
   assert.equal(await run(request({ machineId: 'machine-a', secret: secrets['machine-a'], headers: TOKEN })), 'next');
   assert.deepEqual(names.map(count), before);

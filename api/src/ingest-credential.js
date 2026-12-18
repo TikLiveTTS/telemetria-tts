@@ -61,6 +61,14 @@ async function issueRecoveryGrant(machineId) {
   return rows.length ? { code, expiresAt: rows[0].expires_at } : null;
 }
 
+// Codigos aun utilizables (sin el codigo ni su hash).
+async function listRecoveryGrants() {
+  const { rows } = await pool.query(
+    'SELECT machine_id, expires_at FROM ingest_recovery_grants WHERE expires_at > NOW() ORDER BY expires_at'
+  );
+  return rows;
+}
+
 async function cancelRecoveryGrant(machineId) {
   const { rowCount } = await pool.query('DELETE FROM ingest_recovery_grants WHERE machine_id = $1', [machineId]);
   return rowCount > 0;
@@ -82,4 +90,4 @@ async function recoverIngestSecret(machineId, code, secret) {
   return rowCount > 0;
 }
 
-module.exports = { registerIngestSecret, issueRecoveryGrant, cancelRecoveryGrant, recoverIngestSecret };
+module.exports = { registerIngestSecret, issueRecoveryGrant, listRecoveryGrants, cancelRecoveryGrant, recoverIngestSecret };

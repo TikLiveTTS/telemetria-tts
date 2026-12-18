@@ -13,7 +13,7 @@ const ingestFailures = { batches: 0, events: 0 };
 //  legacy_ingest_batches      aceptado con token, sin cabeceras de firma (cliente viejo)
 //  auth_fallback_no_secret    firmado, el servidor no tiene secreto de ese machine_id -> token
 //  auth_fallback_bad_signature firmado, la firma no coincide con el secreto guardado -> token
-//  auth_fallback_stale_ts     ts fuera de ventana (reloj desviado) -> token
+//  auth_rejected_stale_ts     firmado con ts fuera de ventana (401)
 //  auth_rejected_replayed_nonce firma valida con nonce ya usado (401)
 //  auth_rejected_bad_token    sin firma valida y sin token valido (401)
 //  register_mismatch          /register con un secreto distinto al guardado (409)
@@ -21,10 +21,10 @@ const authCounters = {
   legacy_ingest_batches: 0,
   auth_fallback_no_secret: 0,
   auth_fallback_bad_signature: 0,
+  auth_rejected_stale_ts: 0,
   auth_rejected_replayed_nonce: 0,
   auth_rejected_bad_token: 0,
   register_mismatch: 0,
-  auth_fallback_stale_ts: 0,
   recover_ok: 0,
   recover_rejected: 0,
 };
@@ -297,16 +297,24 @@ async function recoverHandler(req, res, next) {
     && typeof secret === 'string' && /^[0-9a-f]{64}$/.test(secret);
   if (!valid) return res.status(400).json({ error: 'peticion invalida' });
 
+  let recovered;
   try {
-    if (await recoverIngestSecret(machineId, code, secret)) {
-      recordAuthEvent('recover_ok');
-      return res.json({ ok: true, status: 'recovered' });
-    }
+    recovered = await recoverIngestSecret(machineId, code, secret);
   } catch (err) {
     return next(err);
   }
-  recordAuthEvent('recover_rejected');
-  res.status(403).json({ error: 'codigo no valido' });
+  auditRecovery(machineId, recovered);
+  if (!recovered) return res.status(403).json({ error: 'codigo no valido' });
+  res.json({ ok: true, status: 'recovered' });
+}
+
+// Deja rastro del uso del codigo, sin codigo ni secreto.
+function auditRecovery(machineId, recovered) {
+  recordAuthEvent(recovered ? 'recover_ok' : 'recover_rejected');
+  console.warn('[audit]', JSON.stringify({
+    event: 'ingest_secret_recovery', at: new Date().toISOString(),
+    machine_id: machineId, result: recovered ? 'ok' : 'rechazado',
+  }));
 }
 
 // POST /api/ping — contrato v1 antiguo, traducido al conector `app`.

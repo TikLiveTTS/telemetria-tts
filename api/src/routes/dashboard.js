@@ -13,7 +13,7 @@ const { memo } = require('../memo');
 const { ID_RE } = require('../middleware/validate');
 const { requireSameOrigin } = require('../middleware/requireSameOrigin');
 const { clientIp, normalizeIp } = require('../geo');
-const { issueRecoveryGrant, cancelRecoveryGrant } = require('../ingest-credential');
+const { issueRecoveryGrant, listRecoveryGrants, cancelRecoveryGrant } = require('../ingest-credential');
 
 const router = express.Router();
 
@@ -153,6 +153,7 @@ function recoveryGrantRoute(event, action) {
   };
 }
 
+router.get('/recovery-grants', wrap(() => listRecoveryGrants()));
 router.post('/installs/:machineId/recovery-grant', requireSameOrigin,
   recoveryGrantRoute('recovery_grant_issued', issueRecoveryGrant));
 router.delete('/installs/:machineId/recovery-grant', requireSameOrigin,
