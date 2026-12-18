@@ -7,6 +7,7 @@ const firstSession = require('../queries/first-session');
 const config = require('../config');
 const { runRollup, purgeOldEvents } = require('../jobs');
 const { ingestStatus } = require('../ingest');
+const ingestStats = require('../ingest-stats');
 const blockedWords = require('../queries/blocked-words');
 const insights = require('../queries/insights');
 const { memo } = require('../memo');
@@ -162,6 +163,8 @@ router.delete('/installs/:machineId/recovery-grant',
   recoveryGrantRoute('recovery_grant_cancelled', cancelRecoveryGrant));
 
 router.get('/sessions/:id/events', wrap((req) => q.sessionEvents(req.params.id)));
+
+router.get('/health-telemetry', wrap((req) => ingestStats.summary(Math.min(24 * 90, Math.max(1, parseInt(req.query.hours, 10) || 24)))));
 
 router.get('/status', wrap(async () => ({
   ...(await q.systemStatus()),

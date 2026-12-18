@@ -5,6 +5,7 @@ const config = require('./config');
 const { refresh } = require('./memo');
 const { DEFAULT_WORDS } = require('./connectors/blocked-words');
 const firstSession = require('./first-session');
+const ingestStats = require('./ingest-stats');
 const insights = require('./queries/insights');
 const dashboard = require('./queries/dashboard');
 const { pruneGoneChannels, syncAvatars, refreshFromProfiles, requestFreshAvatars, purgeHiddenAvatars } = require('./avatars');
@@ -179,6 +180,7 @@ function start() {
     } catch (err) {
       console.error('[jobs] purga de palabras bloqueadas fallo:', err.message);
     }
+    try { await ingestStats.purge(); } catch (err) { console.error('[jobs] purga de salud fallo:', err.message); }
     try {
       await firstSession.markReturned();
       const expired = await firstSession.purgeExpired();

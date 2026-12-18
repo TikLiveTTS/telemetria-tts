@@ -5,6 +5,7 @@ const { setTimeout: delay } = require('timers/promises');
 const { pool } = require('./db');
 const { geoFromIp, clientIp, normalizeIp, nullGeo } = require('./geo');
 const connectors = require('./connectors');
+const stats = require('./ingest-stats');
 const { parseBatch, ID_RE } = require('./middleware/validate');
 const { registerIngestSecret, recoverIngestSecret } = require('./ingest-credential');
 
@@ -37,6 +38,9 @@ class SessionOwnershipError extends Error {}
 function recordIngestFailure(payload, err) {
   ingestFailures.batches += 1;
   ingestFailures.events += payload.events.length;
+  stats.count('persist_failed');
+  stats.count('events_not_persisted', payload.events.length);
+  stats.affected('persist_failed', payload.machine_id);
   console.error('[ingest] persistence_failed', {
     error: err.message,
     machine_id: payload.machine_id,
@@ -52,8 +56,11 @@ function ingestStatus() {
   };
 }
 
-function recordAuthEvent(name) {
-  if (name in authCounters) authCounters[name] += 1;
+function recordAuthEvent(name, machineId) {
+  if (!(name in authCounters)) return;
+  authCounters[name] += 1;
+  stats.count(name);
+  if (machineId) stats.affected(name, machineId);
 }
 
 function recordLegacyIngest() {
@@ -298,6 +305,7 @@ async function ingestHandler(req, res) {
   } catch (err) {
     return failureResponse(res, err);
   }
+  stats.count('events_accepted', payload.events.length);
   res.status(202).json({ ok: true, directives: await pendingDirectives(payload.machine_id) });
 }
 

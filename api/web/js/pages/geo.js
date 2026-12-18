@@ -102,6 +102,37 @@ export function renderMap(container, points, states = shown) {
   });
 }
 
+// Codigo de un solo uso para una app cuya credencial quedo desincronizada.
+function recoverySection(machineId) {
+  const url = `/api/dashboard/installs/${encodeURIComponent(machineId)}/recovery-grant`;
+  const out = el('div', { role: 'status', style: 'margin-top:var(--s-2)' });
+  const issue = el('button', { class: 'btn btn-sm', type: 'button' }, 'Emitir código de recuperación');
+
+  issue.addEventListener('click', async () => {
+    issue.disabled = true;
+    try {
+      const { code, expiresAt } = await api.post(url);
+      const cancel = el('button', { class: 'btn btn-sm', type: 'button' }, 'Anular');
+      cancel.addEventListener('click', async () => {
+        await api.del(url);
+        out.replaceChildren(el('span', { class: 'dim', text: 'Código anulado.' }));
+      });
+      out.replaceChildren(
+        el('code', { class: 'snippet', text: code }),
+        el('div', { class: 'dim', style: 'font-size:var(--fs-xs);margin-bottom:var(--s-2)',
+          text: `Dáselo al usuario. Sirve una vez y caduca: ${date(expiresAt)}. No se vuelve a mostrar.` }),
+        cancel);
+    } catch (err) {
+      out.replaceChildren(el('span', { class: 'dim', text: err.message }));
+    } finally {
+      issue.disabled = false;
+    }
+  });
+
+  return el('div', { style: 'margin-bottom:var(--s-5)' },
+    el('div', { class: 'section-title', text: 'Credencial de la app' }), issue, out);
+}
+
 // Ficha de la instalacion: perfil de creador, redes y su uso de la app.
 export async function showInstall(machineId) {
   openDrawer(skeleton(6));
@@ -148,6 +179,8 @@ export async function showInstall(machineId) {
       el('dt', { text: 'Sistema' }), el('dd', { text: [p.os_platform, p.os_release].filter(Boolean).join(' ') || '—' }),
       el('dt', { text: 'Idioma' }), el('dd', { text: p.locale || '—' })
     ),
+
+    recoverySection(machineId),
 
     // La etiqueta enlaza al canal registrado en esa plataforma, si lo hay.
     ...list('Plataformas usadas', p.platforms, (x) => {

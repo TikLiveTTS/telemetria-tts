@@ -9,6 +9,7 @@ const config = require('./config');
 const { pool, waitForDb } = require('./db');
 const { migrate } = require('../db/migrate');
 const jobs = require('./jobs');
+const stats = require('./ingest-stats');
 
 const { ingestHandler, legacyPingHandler, registerHandler, recoverHandler } = require('./ingest');
 const { firstSessionHandler } = require('./first-session');
@@ -61,6 +62,9 @@ app.use(express.json({ limit: config.maxBodyBytes }));
 app.use(healthRoutes);
 app.use(publicRoutes);
 
+// Antes de los limites y la autenticacion: cuenta tambien lo rechazado.
+app.use(['/api/ingest', '/api/ping'], stats.track);
+
 const ingestLimit = makeRateLimit({ max: 60, windowMs: 60 * 1000 });
 // El token compartido queda solo como credencial de arranque para registrar
 // el secreto HMAC de cada instalacion.
@@ -109,6 +113,7 @@ async function main() {
   await waitForDb();
   await migrate();
   jobs.start();
+  stats.start();
 
   const server = app.listen(config.port, () => {
     console.log(`[api] escuchando en :${config.port}`);
@@ -122,7 +127,7 @@ async function main() {
   const shutdown = async (signal) => {
     console.log(`[api] ${signal} recibido, cerrando...`);
     server.close(() => {
-      pool.end().finally(() => process.exit(0));
+      stats.flush().finally(() => pool.end().finally(() => process.exit(0)));
     });
     setTimeout(() => process.exit(1), 10000).unref();
   };
