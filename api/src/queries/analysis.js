@@ -7,7 +7,7 @@
 // puntual. Si events crece mucho, leer de feature_daily o cachear con memo.
 
 const { query } = require('../db');
-const config = require('../config');
+const { currentTz } = require('../request-tz');
 
 const CHURN_DAYS = 14;
 
@@ -105,7 +105,7 @@ async function analysisRows() {
        LEFT JOIN conn c USING (machine_id)
        LEFT JOIN cr ON cr.user_id = i.user_id
       ORDER BY i.first_seen_at`,
-    [config.tzDisplay, CHURN_DAYS]
+    [currentTz(), CHURN_DAYS]
   );
   return rows;
 }

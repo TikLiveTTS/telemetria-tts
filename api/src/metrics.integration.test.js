@@ -56,7 +56,9 @@ if (!process.env.TEST_DATABASE_URL) {
       `INSERT INTO sessions (session_id, machine_id, started_at) VALUES
          (gen_random_uuid(), 'out', (((NOW() AT TIME ZONE $1)::date - 30)::timestamp + INTERVAL '23 hours 59 minutes 59 seconds') AT TIME ZONE $1),
          (gen_random_uuid(), 'in', (((NOW() AT TIME ZONE $1)::date - 29)::timestamp) AT TIME ZONE $1),
-         (gen_random_uuid(), 'now', NOW())`, [TZ]
+         (gen_random_uuid(), 'now', NOW()),
+         -- Periodo anterior: cuenta hasta la misma hora de hace 30 dias.
+         (gen_random_uuid(), 'in', NOW() - INTERVAL '31 days')`, [TZ]
     );
 
     const summary = await dashboard.summary(30);

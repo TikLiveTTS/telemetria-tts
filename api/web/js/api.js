@@ -6,8 +6,16 @@ export function setUnauthorizedHandler(fn) {
   onUnauthorized = fn;
 }
 
+// Zona horaria elegida ('' = la del servidor) anadida a consultas y descargas.
+export function withTz(url) {
+  if (!state.tz || !/^\/api\/(dashboard|export)\//.test(url)) return url;
+  const next = new URL(url, location.origin);
+  next.searchParams.set('tz', state.tz);
+  return next.pathname + next.search;
+}
+
 async function request(url, options = {}) {
-  const res = await fetch(url, {
+  const res = await fetch(withTz(url), {
     credentials: 'same-origin',
     headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
     ...options,
@@ -44,6 +52,7 @@ export const api = {
 // Estado compartido: el periodo elegido en la cabecera.
 export const state = {
   days: 30,
+  tz: '',
 };
 
 export function qs(params) {

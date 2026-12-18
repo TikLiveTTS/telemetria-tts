@@ -5,6 +5,7 @@
 
 const { query } = require('../db');
 const config = require('../config');
+const { currentTz } = require('../request-tz');
 
 const IDLE_MS = config.liveIdleMin * 60 * 1000;
 const DAY_SQL = (column, tzParam) => `to_char(${column} AT TIME ZONE ${tzParam}, 'YYYY-MM-DD')`;
@@ -96,7 +97,7 @@ async function installTimeline() {
        FROM installs
       WHERE machine_id NOT LIKE 'manual:%'
       ORDER BY first_seen_at`,
-    [config.tzDisplay]
+    [currentTz()]
   );
   return rows;
 }
@@ -114,7 +115,7 @@ async function authFailureDetail(days) {
         AND e.ts > NOW() - make_interval(days => $1::int)
       GROUP BY 1, 2, 3, 4, 5, 6
       ORDER BY 1`,
-    [days, config.tzDisplay]
+    [days, currentTz()]
   );
   return rows;
 }

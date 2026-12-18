@@ -37,6 +37,8 @@ async function purgeOldEvents() {
     `DELETE FROM events WHERE ts < NOW() - make_interval(days => $1::int)`,
     [config.retentionDays]
   );
+  // Lleva machine_id: caduca a la vez que los eventos de los que sale.
+  await query('DELETE FROM usage_daily WHERE day < (NOW() - make_interval(days => $1::int))::date', [config.retentionDays]);
   return rowCount;
 }
 

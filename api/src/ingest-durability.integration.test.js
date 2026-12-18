@@ -79,7 +79,7 @@ if (!process.env.TEST_DATABASE_URL) {
     const intruder = await send('dur_intruder', session, [event('heartbeat')]);
     assert.deepEqual([intruder.code, intruder.body.code], [409, 'session_owned_by_other_machine']);
 
-    const unstorable = await send('dur_bad', crypto.randomUUID(), [event('heartbeat', { props: { text: 'a\u0000b' } })]);
+    const unstorable = await send('dur_bad', crypto.randomUUID(), [event('spoken', { connector: 'tts', props: { text: 'a\u0000b' } })]);
     assert.equal(unstorable.code, 400);
 
     await pool.query('ALTER TABLE events RENAME TO events_offline');

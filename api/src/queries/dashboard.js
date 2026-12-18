@@ -2,8 +2,8 @@
 
 const { query } = require('../db');
 const config = require('../config');
+const { currentTz } = require('../request-tz');
 
-const TZ = config.tzDisplay;
 const REAL_INSTALL = "machine_id NOT LIKE 'manual:%'";
 
 // Unica definicion de "app abierta" que comparten /summary, /geo/live y
@@ -66,16 +66,16 @@ async function summary(days) {
        (SELECT COUNT(*) FROM installs
          WHERE ${REAL_INSTALL}
            AND first_seen_at >= ${startOfLastDays('$1::int * 2')}
-           AND first_seen_at < ${startOfLastDays('$1::int')})::int AS new_prev_period,
+           AND first_seen_at < NOW() - make_interval(days => $1::int))::int AS new_prev_period,
        (SELECT COUNT(DISTINCT machine_id) FROM sessions
          WHERE started_at >= ${startOfLastDays('$1::int * 2')}
-           AND started_at < ${startOfLastDays('$1::int')})::int AS active_prev_period,
+           AND started_at < NOW() - make_interval(days => $1::int))::int AS active_prev_period,
        (SELECT ROUND(AVG(session_duration_minutes)::numeric, 1) FROM sessions
          WHERE session_duration_minutes IS NOT NULL
            AND started_at > NOW() - make_interval(days => $1::int)) AS avg_session_min,
        (SELECT COUNT(*) FROM creators WHERE NOT is_hidden)::int AS creators_total,
        (SELECT COUNT(*) FROM creators WHERE is_public AND NOT is_hidden)::int AS creators_public`,
-    [days, TZ]
+    [days, currentTz()]
   );
   const live = await liveCounts();
   return { ...rows[0], ...live, live_idle_min: IDLE_MIN };
@@ -132,7 +132,7 @@ async function daily(days, unit = 'day') {
             CASE WHEN d.day >= first.since THEN COALESCE(n.installs, 0) END AS installs
        FROM d CROSS JOIN first LEFT JOIN s USING (day) LEFT JOIN n USING (day)
       ORDER BY d.day`,
-    [days, TZ, unit, step]
+    [days, currentTz(), unit, step]
   );
   return rows;
 }
@@ -169,7 +169,7 @@ async function retention() {
        FROM ret
       GROUP BY 1
       ORDER BY 1`,
-    [TZ]
+    [currentTz()]
   );
   return rows;
 }
@@ -270,7 +270,7 @@ async function features(days) {
       WHERE f.day > (NOW() AT TIME ZONE $2)::date - $1::int
       GROUP BY 1, 2
       ORDER BY count DESC`,
-    [days, TZ]
+    [days, currentTz()]
   );
   return rows;
 }
@@ -283,7 +283,7 @@ async function featureDetail(connector, days) {
       WHERE connector = $1
         AND day > (NOW() AT TIME ZONE $3)::date - $2::int
       ORDER BY day`,
-    [connector, days, TZ]
+    [connector, days, currentTz()]
   );
   return rows;
 }

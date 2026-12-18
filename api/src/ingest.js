@@ -176,8 +176,9 @@ async function fillSessionGeo(client, sessionId, geo) {
   );
 }
 
-// app.live solo refresca la sesion: no se guarda.
-const isStored = (event) => !(event.connector === 'app' && event.name === 'live');
+// Los latidos solo refrescan la sesion: guardarlos como filas era la mayor parte
+// del crecimiento de `events` y no aportaba nada.
+const isStored = (event) => !(event.connector === 'app' && (event.name === 'live' || event.name === 'heartbeat'));
 
 // Devuelve el id de la fila, o null si ese event_id ya se habia procesado.
 async function insertEvent(client, payload, event) {

@@ -1,4 +1,4 @@
-import { api } from '../api.js';
+import { api, state } from '../api.js';
 import { el, num, skeleton } from '../format.js';
 import { lineChart, barChart, groupedBarChart, COLORS } from '../charts.js';
 import { usageView } from './habits-usage.js';
@@ -25,21 +25,17 @@ export function kpi(label, value, sub, cls = '') {
 
 const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
 
-const RANGES = [[7, '7 dias'], [30, '30 dias'], [90, '3 meses'], [180, '6 meses'], [365, '1 ano']];
 
 // Apartado con su propio rango de tiempo y descarga CSV. `draw(body, data)`
 // pinta los datos dentro de `body` y devuelve el chart (o null) para poder
 // destruirlo al cambiar de rango. Cada apartado se pide por separado.
 function panel({ title, sub, section: name, draw, onData, isCurrent }) {
-  let days = 30;
+  const { days } = state;
   let chart = null;
   let token = 0;
   const body = el('div');
   const subEl = el('div', { class: 'kpi-sub', style: 'margin:0 0 var(--s-3)' });
   const csv = el('a', { class: 'btn btn-sm', title: 'Descargar estos datos en CSV' }, '⬇ CSV');
-  const sel = el('select', { class: 'field', 'aria-label': `Rango de ${title}` },
-    ...RANGES.map(([v, text]) => el('option', { value: v, selected: v === days }, text)));
-
   const load = async () => {
     const mine = ++token;
     csv.href = `/api/export/habits-${name}.csv?days=${days}`;
@@ -56,11 +52,10 @@ function panel({ title, sub, section: name, draw, onData, isCurrent }) {
     chart = draw(body, data, days);
     onData(name, data, days);
   };
-  sel.addEventListener('change', () => { days = Number(sel.value); load(); });
 
   const node = el('div', { class: 'card', style: 'margin-bottom:var(--s-5)' },
     el('div', { class: 'section-title', style: 'display:flex;align-items:center;gap:var(--s-3);flex-wrap:wrap' },
-      title, el('span', { style: 'margin-left:auto;display:flex;gap:var(--s-2)' }, sel, csv)),
+      title, el('span', { style: 'margin-left:auto' }, csv)),
     subEl, body);
   return { node, load };
 }
@@ -142,7 +137,7 @@ export async function habitsPage(view) {
   view.replaceChildren(
     el('div', { class: 'page-head' },
       el('div', {}, el('h2', { text: 'Habitos' }),
-        el('div', { class: 'sub', text: 'Cada apartado tiene su propio rango de tiempo y se puede descargar en CSV' }))
+        el('div', { class: 'sub', text: 'Cada apartado se puede descargar en CSV' }))
     ),
     kpis,
     ...panels.map((p) => p.node),

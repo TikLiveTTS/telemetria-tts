@@ -10,6 +10,7 @@ const { ingestStatus } = require('../ingest');
 const ingestStats = require('../ingest-stats');
 const blockedWords = require('../queries/blocked-words');
 const insights = require('../queries/insights');
+const product = require('../queries/product');
 const { memo } = require('../memo');
 const { ID_RE } = require('../middleware/validate');
 const { requireSameOrigin } = require('../middleware/requireSameOrigin');
@@ -88,6 +89,7 @@ router.get('/habits', (req, res) => {
   if (!insights.HABIT_SECTIONS[section]) return res.status(400).json({ error: 'section invalida' });
   return wrap((r) => memo(`habits:${section}`, (d) => insights.habitSection(section, d), periodDays(r)))(req, res);
 });
+router.get('/product',    wrap((req) => memo('product', product.overview, periodDays(req))));
 router.get('/activation', wrap((req) => memo('activation', insights.activation, periodDays(req))));
 router.get('/features',   wrap((req) => memo('features', q.features, periodDays(req))));
 router.get('/geo/installs',  wrap(() => history.installTimeline()));

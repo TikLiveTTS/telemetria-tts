@@ -9,6 +9,7 @@ const config = require('./config');
 const { pool, waitForDb } = require('./db');
 const { migrateOnBoot } = require('../db/migrate');
 const jobs = require('./jobs');
+const { tzMiddleware } = require('./request-tz');
 const stats = require('./ingest-stats');
 
 const { ingestHandler, legacyPingHandler, registerHandler, recoverHandler } = require('./ingest');
@@ -80,6 +81,7 @@ app.post('/api/first-session', makeRateLimit({ max: 300, windowMs: 60 * 1000 }),
 app.use('/api/auth', authRoutes);
 
 // ── Protegido ──────────────────────────────────────────────────────────────
+app.use(['/api/dashboard', '/api/export'], tzMiddleware);
 app.use('/api/dashboard/creators', requireAuth, creatorRoutes);
 app.use('/api/dashboard', requireAuth, dashboardRoutes);
 app.use('/api/export', requireAuth, exportRoutes);

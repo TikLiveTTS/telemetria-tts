@@ -42,6 +42,17 @@
         <small id="last-refresh">—</small>
       </div>
     </div>
+    <div class="filters" style="margin:0 0 0 auto">
+      <select class="field" id="f-days" aria-label="Periodo">
+        <option value="7">7 días</option>
+        <option value="14">14 días</option>
+        <option value="30" selected>30 días</option>
+        <option value="90">90 días</option>
+        <option value="180">6 meses</option>
+        <option value="365">1 año</option>
+      </select>
+      <select class="field" id="f-tz" aria-label="Zona horaria"></select>
+    </div>
   </header>
 
   <div class="layout">
@@ -54,6 +65,7 @@
       <a href="#/habits"><span class="ico">&#9716;</span> Habitos</a>
       <a href="#/new-users"><span class="ico">&#10022;</span> Nuevos</a>
       <a href="#/activation"><span class="ico">&#9650;</span> Activacion</a>
+      <a href="#/product"><span class="ico">&#9678;</span> Producto</a>
       <a href="#/features"><span class="ico">&#9635;</span> Funciones</a>
       <a href="#/account-failures"><span class="ico">&#9888;</span> Fallas de cuentas</a>
       <a href="#/versions"><span class="ico">&#9674;</span> Versiones</a>
@@ -63,7 +75,10 @@
       <button class="nav-logout" id="btn-logout"><span class="ico">&#8617;</span> Salir</button>
     </nav>
 
-    <main id="view"></main>
+    <main>
+      <p id="period-note"></p>
+      <div id="view"></div>
+    </main>
   </div>
 
   <div class="drawer-scrim" id="drawer-scrim" hidden></div>
